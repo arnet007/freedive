@@ -1,6 +1,8 @@
-# Freefall Windows Tray & Voice Companion
+# Freedive — Freefall Windows Tray & Voice Companion
 
-Custom Windows desktop companion built on top of [`walidboulanouar/freefall`](https://github.com/walidboulanouar/freefall) (`v0.3.0`, cloned in `C:\Users\sumit\freefall-cli`), adding a system tray icon, capture-excluded floating popup, persistent local speech worker, Windows UI Automation, and Live realtime voice mode.
+> Built on top of **[Freefall](https://github.com/walidboulanouar/freefall)** (`v0.3.0`) by **[Walid Boulanouar](https://github.com/walidboulanouar)**. All core agent planning, safety gating, speech pipelines, Live realtime engine, and Windows input/capture architecture come from upstream [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall).
+
+Custom Windows desktop companion (`freedive`, local tray workspace `C:\Users\sumit\freefall-tray` + forked enhancements on `C:\Users\sumit\freefall-cli`) adding a system tray icon, capture-excluded floating popup, persistent local speech worker, Windows UI Automation, and Live realtime voice mode.
 
 ## Features Added
 
@@ -86,3 +88,10 @@ Pass `--listen` to start continuous listening automatically on launch.
    * Live realtime sessions do not create `runs/*.jsonl` logs; their actions and model speech are written to `worker.log` instead (`[detail] Live act: ...`, `[detail] Live: ...`), and Google `inputTranscription` chunks may omit `finished: true` so `[heard]` lines may not appear for user Live turns.
 4. **Mouse movement right after `LIVE+ASK` confirmation:**
    * Clicking **Allow** restores foreground focus to the previous app, but moving the cursor immediately afterward triggers `user mouse_move` interrupts while the planner is starting Turn 2. Pausing hand movement briefly after clicking **Allow** (or using **`LIVE`** mode) avoids unintended mid-turn pauses.
+
+---
+
+## Credits & Upstream Attribution
+
+* **Upstream project:** [**walidboulanouar/freefall**](https://github.com/walidboulanouar/freefall) ([Releases](https://github.com/walidboulanouar/freefall/releases)) — Created by [@walidboulanouar](https://github.com/walidboulanouar).
+* **Freedive** builds upon Freefall's desktop control engine, streaming planner, safety gate, voice/STT pipeline, and Gemini Live realtime agent to deliver an integrated Windows system tray, Skydive-style capture-excluded floating popup, persistent warm voice worker, and Windows UI Automation bridge.
