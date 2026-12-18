@@ -127,9 +127,15 @@ class WindowsLiveSession(Session):
     async def emit(self, kind, **data):
         if kind == "live.state":
             if data.get("on"):
-                self._emit_cb("state", "listening", f"Live ({data.get('provider', 'gemini-live')})...")
+                suffix = " [DRY-RUN simulated]" if self.mode == "dry-run" else ""
+                self._emit_cb("state", "listening", f"Live ({data.get('provider', 'gemini-live')}){suffix}...")
             elif data.get("error"):
                 self._emit_cb("error", str(data["error"]), "")
+        elif kind == "error":
+            self._emit_cb("error", str(data.get("message") or data.get("code") or "Error"), "")
+        elif kind == "done":
+            summary = str(data.get("summary") or data.get("status") or "Done")
+            self._emit_cb("detail", f"Task: {summary}", "")
         elif kind == "say":
             self._emit_cb("say", str(data.get("text", "")), "")
         elif kind == "live.transcript":
