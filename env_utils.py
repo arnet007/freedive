@@ -7,8 +7,8 @@ import os
 import winreg
 from pathlib import Path
 
-APP_DIR = Path(r"C:\Users\sumit\freefall-tray")
-CLI_DIR = Path(r"C:\Users\sumit\freefall-cli")
+APP_DIR = Path(__file__).resolve().parent
+CLI_DIR = APP_DIR.parent / "freefall-cli"
 FREEFALL_EXE = CLI_DIR / ".venv" / "Scripts" / "freefall.exe"
 PYTHONW_EXE = CLI_DIR / ".venv" / "Scripts" / "pythonw.exe"
 RUNS_DIR = CLI_DIR / "runs"

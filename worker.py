@@ -241,7 +241,11 @@ class PersistentWorker:
         confirmations = self.cfg.confirmations and mode != "live_noconfirm"
 
         clock = SessionClock()
-        runs_dir = Path(self.cfg.runs_dir) if self.cfg.runs_dir else Path(r"C:\Users\sumit\freefall-cli\runs")
+        runs_dir = (
+            Path(self.cfg.runs_dir)
+            if self.cfg.runs_dir
+            else Path(__file__).resolve().parent.parent / "freefall-cli" / "runs"
+        )
         runs_dir.mkdir(parents=True, exist_ok=True)
         tele = Telemetry(str(runs_dir), clock)
 
