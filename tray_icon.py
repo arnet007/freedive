@@ -131,12 +131,13 @@ class Win32TrayIcon:
         )
         self._add_tray_icon()
         user32 = ctypes.windll.user32
-        # Global hotkeys: Ctrl+Alt+Space (popup), Ctrl+Alt+M (mic loop), Ctrl+Alt+P (PTT once), Ctrl+Alt+X (abort)
-        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_POPUP, win32con.MOD_CONTROL | win32con.MOD_ALT, win32con.VK_SPACE)
-        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_MIC, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("M"))
-        user32.RegisterHotKey(self._hwnd, HOTKEY_PTT_ONCE, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("P"))
-        user32.RegisterHotKey(self._hwnd, HOTKEY_CANCEL, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("X"))
-        user32.RegisterHotKey(self._hwnd, HOTKEY_LIVE_REALTIME, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("L"))
+        mods = win32con.MOD_CONTROL | win32con.MOD_ALT | 0x4000  # MOD_NOREPEAT prevents key-hold spam
+        # Global hotkeys: Ctrl+Alt+Space (popup), Ctrl+Alt+M (mic loop), Ctrl+Alt+P (PTT once), Ctrl+Alt+X (abort), Ctrl+Alt+L (live)
+        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_POPUP, mods, win32con.VK_SPACE)
+        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_MIC, mods, ord("M"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_PTT_ONCE, mods, ord("P"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_CANCEL, mods, ord("X"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_LIVE_REALTIME, mods, ord("L"))
         self._ready.set()
         win32gui.PumpMessages()
 
