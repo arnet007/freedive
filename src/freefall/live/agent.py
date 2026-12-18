@@ -35,6 +35,7 @@ from .resolve import Found, Resolver
 
 _WINDOWS_LIVE_HINTS = (
     "\nWindows tips:\n"
+    "- Common shortcuts: press win to search Start, win+e for File Explorer, alt+tab to switch windows, ctrl+l for browser address bar, ctrl+t for new tab, ctrl+w to close tab, ctrl+j for browser Downloads, ctrl+c/ctrl+v to copy/paste.\n"
     "- To open Downloads fast: press win+r, wait 400, then type \"shell:downloads\" and press enter.\n"
     "- To set desktop wallpaper from Windows 11 Photos: click the \"...\" menu button -> \"Set as\" -> \"Background\" (Ctrl+B does NOT work), or right-click the image file in File Explorer -> \"Set as desktop background\". Press win+d to show the desktop when asked.\n"
     "- For multi-step or multi-app Windows workflows (e.g. saving an image, opening Downloads/Photos, setting wallpaper), prefer task(\"delegate\", \"...\") so the planner handles every step.\n"
