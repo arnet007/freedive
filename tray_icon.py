@@ -1,0 +1,283 @@
+"""Win32 system tray icon, multi-state icons, and global hotkeys."""
+
+from __future__ import annotations
+
+import ctypes
+import queue
+import threading
+from pathlib import Path
+from typing import Callable
+
+import win32api
+import win32con
+import win32gui
+from PIL import Image, ImageDraw
+
+from env_utils import ICON_DIR
+
+WM_TRAYICON = win32con.WM_USER + 20
+WM_UPDATE_STATE = win32con.WM_USER + 21
+WM_QUIT_TRAY = win32con.WM_USER + 22
+
+ID_SHOW_HIDE = 1001
+ID_TOGGLE_MIC = 1002
+ID_PTT_ONCE = 1003
+ID_LIVE_REALTIME = 1004
+ID_CANCEL_TASK = 1005
+ID_TOGGLE_TTS = 1006
+ID_MODE_LIVE_NOCONFIRM = 1007
+ID_MODE_LIVE_CONFIRM = 1008
+ID_MODE_DRY = 1009
+ID_OPEN_RUNS = 1010
+ID_EXIT = 1011
+
+HOTKEY_TOGGLE_POPUP = 1
+HOTKEY_TOGGLE_MIC = 2
+HOTKEY_PTT_ONCE = 3
+HOTKEY_CANCEL = 4
+HOTKEY_LIVE_REALTIME = 5
+
+STATE_COLORS: dict[str, tuple[str, str]] = {
+    "idle": ("#1E2430", "#8B95A5"),
+    "listening": ("#0F3D3E", "#2EE6D6"),
+    "thinking": ("#3B2D12", "#FBBF24"),
+    "acting": ("#3B2D12", "#F59E0B"),
+    "confirm": ("#451A1A", "#F87171"),
+    "error": ("#451A1A", "#EF4444"),
+}
+
+
+def ensure_state_icons() -> dict[str, Path]:
+    """Generate crisp multi-resolution .ico files for each agent state."""
+    ICON_DIR.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    for state, (bg, fg) in STATE_COLORS.items():
+        path = ICON_DIR / f"freefall_{state}.ico"
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((4, 4, 60, 60), fill=bg, outline=fg, width=5)
+        # Inner microphone / wave dot glyph
+        draw.ellipse((20, 20, 44, 44), fill=fg)
+        img.save(path, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48)])
+        paths[state] = path
+    return paths
+
+
+class Win32TrayIcon:
+    """Runs a native Windows notification area icon on a dedicated Win32 message thread."""
+
+    def __init__(
+        self,
+        action_queue: queue.Queue[tuple[str, str]],
+        get_state: Callable[[], tuple[str, bool, str, bool]],
+    ) -> None:
+        self.actions = action_queue
+        self.get_state = get_state
+        self.icon_paths = ensure_state_icons()
+        self._hicons: dict[str, int] = {}
+        self._hwnd: int = 0
+        self._current_state = "idle"
+        self._taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+        self._ready.wait(timeout=3.0)
+
+    def update(self, state: str) -> None:
+        self._current_state = state if state in STATE_COLORS else "idle"
+        if self._hwnd:
+            try:
+                win32api.PostMessage(self._hwnd, WM_UPDATE_STATE, 0, 0)
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        if self._hwnd:
+            try:
+                win32api.PostMessage(self._hwnd, WM_QUIT_TRAY, 0, 0)
+            except Exception:
+                pass
+
+    def _load_icons(self) -> None:
+        for state, path in self.icon_paths.items():
+            flags = win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE
+            self._hicons[state] = win32gui.LoadImage(0, str(path), win32con.IMAGE_ICON, 0, 0, flags)
+
+    def _run_loop(self) -> None:
+        self._load_icons()
+        wc = win32gui.WNDCLASS()
+        wc.hInstance = win32api.GetModuleHandle(None)
+        wc.lpszClassName = "FreefallTrayWindowClass"
+        wc.lpfnWndProc = self._wndproc
+        try:
+            win32gui.RegisterClass(wc)
+        except win32gui.error:
+            pass
+
+        self._hwnd = win32gui.CreateWindow(
+            wc.lpszClassName,
+            "Freefall Tray",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            wc.hInstance,
+            None,
+        )
+        self._add_tray_icon()
+        user32 = ctypes.windll.user32
+        # Global hotkeys: Ctrl+Alt+Space (popup), Ctrl+Alt+M (mic loop), Ctrl+Alt+P (PTT once), Ctrl+Alt+X (abort)
+        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_POPUP, win32con.MOD_CONTROL | win32con.MOD_ALT, win32con.VK_SPACE)
+        user32.RegisterHotKey(self._hwnd, HOTKEY_TOGGLE_MIC, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("M"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_PTT_ONCE, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("P"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_CANCEL, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("X"))
+        user32.RegisterHotKey(self._hwnd, HOTKEY_LIVE_REALTIME, win32con.MOD_CONTROL | win32con.MOD_ALT, ord("L"))
+        self._ready.set()
+        win32gui.PumpMessages()
+
+    def _tooltip(self) -> str:
+        state, listening, mode, _ = self.get_state()
+        mic = "Mic On" if listening else "Mic Off"
+        return f"Freefall ({state.title()}) - {mic} [{mode}]"[:127]
+
+    def _add_tray_icon(self) -> None:
+        hicon = self._hicons.get(self._current_state) or next(iter(self._hicons.values()))
+        nid = (
+            self._hwnd,
+            0,
+            win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP,
+            WM_TRAYICON,
+            hicon,
+            self._tooltip(),
+        )
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
+        except win32gui.error:
+            pass
+
+    def _modify_tray_icon(self) -> None:
+        hicon = self._hicons.get(self._current_state) or next(iter(self._hicons.values()))
+        nid = (
+            self._hwnd,
+            0,
+            win32gui.NIF_ICON | win32gui.NIF_TIP,
+            WM_TRAYICON,
+            hicon,
+            self._tooltip(),
+        )
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, nid)
+        except win32gui.error:
+            self._add_tray_icon()
+
+    def _remove_tray_icon(self) -> None:
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self._hwnd, 0))
+        except win32gui.error:
+            pass
+
+    def _show_menu(self) -> None:
+        _, listening, mode, tts_on = self.get_state()
+        menu = win32gui.CreatePopupMenu()
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SHOW_HIDE, "Show / Hide Popup (Ctrl+Alt+Space)")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_PTT_ONCE, "Talk Once - Push-to-Talk (Ctrl+Alt+P)")
+        mic_label = "Stop Continuous Mic (Ctrl+Alt+M)" if listening else "Start Continuous Mic (Ctrl+Alt+M)"
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_TOGGLE_MIC, mic_label)
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_LIVE_REALTIME, "Start Gemini Live Realtime (Ctrl+Alt+L)")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_CANCEL_TASK, "Abort Current Task (Ctrl+Alt+X)")
+        win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+        tts_flag = win32con.MF_STRING | (win32con.MF_CHECKED if tts_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, tts_flag, ID_TOGGLE_TTS, "Speak Replies (TTS)")
+
+        mode_menu = win32gui.CreatePopupMenu()
+        for item_id, label, key in (
+            (ID_MODE_LIVE_NOCONFIRM, "Live (auto-allow Enter/clicks)", "live_noconfirm"),
+            (ID_MODE_LIVE_CONFIRM, "Live (ask every confirmation)", "live_confirm"),
+            (ID_MODE_DRY, "Dry-run (plan only)", "dry_run"),
+        ):
+            flags = win32con.MF_STRING | (win32con.MF_CHECKED if mode == key else win32con.MF_UNCHECKED)
+            win32gui.AppendMenu(mode_menu, flags, item_id, label)
+        win32gui.AppendMenu(menu, win32con.MF_POPUP, mode_menu, "Mode")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_RUNS, "Open Runs Folder")
+        win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_EXIT, "Exit Freefall")
+
+        x, y = win32gui.GetCursorPos()
+        win32gui.SetForegroundWindow(self._hwnd)
+        cmd = win32gui.TrackPopupMenu(
+            menu,
+            win32con.TPM_LEFTALIGN | win32con.TPM_RETURNCMD,
+            x,
+            y,
+            0,
+            self._hwnd,
+            None,
+        )
+        win32gui.PostMessage(self._hwnd, win32con.WM_NULL, 0, 0)
+        win32gui.DestroyMenu(menu)
+
+        if cmd == ID_SHOW_HIDE:
+            self.actions.put(("toggle_popup", ""))
+        elif cmd == ID_TOGGLE_MIC:
+            self.actions.put(("toggle_mic", ""))
+        elif cmd == ID_PTT_ONCE:
+            self.actions.put(("ptt_once", ""))
+        elif cmd == ID_LIVE_REALTIME:
+            self.actions.put(("live_realtime", ""))
+        elif cmd == ID_CANCEL_TASK:
+            self.actions.put(("cancel", ""))
+        elif cmd == ID_TOGGLE_TTS:
+            self.actions.put(("toggle_tts", ""))
+        elif cmd == ID_MODE_LIVE_NOCONFIRM:
+            self.actions.put(("set_mode", "live_noconfirm"))
+        elif cmd == ID_MODE_LIVE_CONFIRM:
+            self.actions.put(("set_mode", "live_confirm"))
+        elif cmd == ID_MODE_DRY:
+            self.actions.put(("set_mode", "dry_run"))
+        elif cmd == ID_OPEN_RUNS:
+            self.actions.put(("open_runs", ""))
+        elif cmd == ID_EXIT:
+            self.actions.put(("quit", ""))
+
+    def _wndproc(self, hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+        if msg == self._taskbar_created:
+            self._add_tray_icon()
+            return 0
+        if msg == WM_UPDATE_STATE:
+            self._modify_tray_icon()
+            return 0
+        if msg == WM_QUIT_TRAY:
+            user32 = ctypes.windll.user32
+            user32.UnregisterHotKey(hwnd, HOTKEY_TOGGLE_POPUP)
+            user32.UnregisterHotKey(hwnd, HOTKEY_TOGGLE_MIC)
+            user32.UnregisterHotKey(hwnd, HOTKEY_PTT_ONCE)
+            user32.UnregisterHotKey(hwnd, HOTKEY_CANCEL)
+            user32.UnregisterHotKey(hwnd, HOTKEY_LIVE_REALTIME)
+            self._remove_tray_icon()
+            win32gui.DestroyWindow(hwnd)
+            win32gui.PostQuitMessage(0)
+            return 0
+        if msg == win32con.WM_HOTKEY:
+            if wparam == HOTKEY_TOGGLE_POPUP:
+                self.actions.put(("toggle_popup", ""))
+            elif wparam == HOTKEY_TOGGLE_MIC:
+                self.actions.put(("toggle_mic", ""))
+            elif wparam == HOTKEY_PTT_ONCE:
+                self.actions.put(("ptt_once", ""))
+            elif wparam == HOTKEY_CANCEL:
+                self.actions.put(("cancel", ""))
+            elif wparam == HOTKEY_LIVE_REALTIME:
+                self.actions.put(("live_realtime", ""))
+            return 0
+        if msg == WM_TRAYICON:
+            if lparam == win32con.WM_LBUTTONUP:
+                self.actions.put(("toggle_popup", ""))
+            elif lparam == win32con.WM_RBUTTONUP:
+                self._show_menu()
+            return 0
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
