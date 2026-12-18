@@ -104,6 +104,14 @@ class WindowsLiveSession(Session):
         self._user_idle_fn = user_idle_fn
         self._input_backend = make_input_backend(mode != "dry-run")
 
+    async def live_act(self, lines):
+        if lines:
+            self._emit_cb("state", "acting", "; ".join(lines[:2])[:80])
+        res = await super().live_act(lines)
+        for line in res:
+            self._emit_cb("detail", f"Live act: {line}", "")
+        return res
+
     def brain(self, provider=None, decider=None, planning=False, model=None):
         b = super().brain(provider=provider, decider=decider, planning=planning, model=model)
         b.executor.backend = self._input_backend
@@ -163,8 +171,9 @@ async def run_live_realtime(
     live_cfg = copy.copy(cfg)
     # LiveAgent refuses when cfg.stt is local; switch copy to cloud so live_start runs
     live_cfg.stt = "gemini:gemini-3.5-flash-lite"
-    # Prefer user's OpenRouter provider as grounder if Gemini key is rate-limited
-    if not live_cfg.grounder and live_cfg.provider:
+    # Use the user's configured planner provider (e.g. openrouter:anthropic/claude-sonnet-5.5)
+    # for @"target" visual grounding unless grounder was explicitly overridden in config.toml.
+    if live_cfg.provider and ("grounder" not in getattr(cfg, "named", []) or not live_cfg.grounder):
         live_cfg.grounder = live_cfg.provider
 
     live = mode in ("live_noconfirm", "live_confirm")
