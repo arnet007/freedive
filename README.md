@@ -55,7 +55,7 @@ Custom Windows desktop companion built on top of [`walidboulanouar/freefall`](ht
 
 ## Active Configuration (`C:\Users\sumit\.config\freefall\config.toml`)
 * **Planner (`provider`):** `openrouter:anthropic/claude-sonnet-5.5`
-* **Safety / Voice Decider (`decider`):** `structured:openrouter:google/gemini-2.5-flash-lite`
+* **Safety / Voice Decider (`decider`):** `structured:openrouter:google/gemini-3.5-flash-lite`
 * **Local Speech-to-Text (`stt`):** `whisper:turbo`
 * **Limits:** `max_turns = 30`, `max_seconds = 240.0`
 
@@ -65,3 +65,24 @@ Double-click **Freefall Voice** on your Desktop or run:
 C:\Users\sumit\freefall-tray\launch.cmd
 ```
 Pass `--listen` to start continuous listening automatically on launch.
+
+---
+
+## Known Limitations & Mode Selection
+
+### When to Use Which Voice Mode
+* **PTT / Continuous `whisper:turbo` (`Ctrl+Alt+P` / `Ctrl+Alt+M`):** Recommended for multi-step UI tasks, form fills, file/Downloads navigation, Windows Photos, and image-gallery/wallpaper workflows. Uses `openrouter:anthropic/claude-sonnet-5.5` step-by-step and does not trigger content-safety refusals on photo galleries.
+  * Prefer **`Ctrl+Alt+P` (Hold-to-Talk)** for long multi-clause commands so pauses mid-sentence do not split a single request into separate utterances (`task_from_partial` / `needs_replan`).
+* **Gemini Live Realtime (`Ctrl+Alt+L`):** Best for fast conversational queries, quick single actions, navigation, or delegating complex tasks (`"delegate this to the planner"`).
+
+### Observed Limitations
+1. **Gemini Live refusal lock (`"I'm just a language model and can't help with that."`):**
+   * Gemini Live (`gemini-live:gemini-live-1`) applies Google's built-in audio/vision safety filters (for example when browsing celebrity/person photo galleries or unsupported capabilities).
+   * Once emitted inside a Live WebSocket session, that refusal stays in the conversation context and repeats on subsequent turns. **Fix:** Toggle **`Ctrl+Alt+L` off and back on** to start a fresh WebSocket session (or use `Ctrl+Alt+P` for gallery/photo workflows).
+2. **Gemini Live unexecuted claims:**
+   * Because Live is an audio-first realtime model, it can occasionally speak a completion message (*"Done / saved"*) without actually invoking `act` or `task("delegate", ...)`. Explicitly asking it to *"use delegate"* or switching to **`Ctrl+Alt+P`** avoids this.
+3. **`0`-byte `.jsonl` files & Live logging:**
+   * `runs/*.jsonl` files are opened when `Listening (whisper:turbo)` begins (`worker.py`) and only written after speech is transcribed. Cancelling or switching into `Ctrl+Alt+L` before speaking leaves a `0`-byte `.jsonl` file behind.
+   * Live realtime sessions do not create `runs/*.jsonl` logs; their actions and model speech are written to `worker.log` instead (`[detail] Live act: ...`, `[detail] Live: ...`), and Google `inputTranscription` chunks may omit `finished: true` so `[heard]` lines may not appear for user Live turns.
+4. **Mouse movement right after `LIVE+ASK` confirmation:**
+   * Clicking **Allow** restores foreground focus to the previous app, but moving the cursor immediately afterward triggers `user mouse_move` interrupts while the planner is starting Turn 2. Pausing hand movement briefly after clicking **Allow** (or using **`LIVE`** mode) avoids unintended mid-turn pauses.
