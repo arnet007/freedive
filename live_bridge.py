@@ -22,7 +22,6 @@ from freefall.capture.displays import cursor_position, pick_display
 from freefall.capture.gate import ChangeGate
 from freefall.config import Config
 from freefall.safety import KillSwitch
-from freefall.safety.acting import acting
 from freefall.server.session import Session
 
 
@@ -215,24 +214,23 @@ async def run_live_realtime(
     mic_stream: sd.RawInputStream | None = None
     capturer.start()
     try:
-        with (acting() if live else contextlib.nullcontext()):
-            await session.live_start(provider=live_cfg.live_provider, speak=True)
-            player.start()
+        await session.live_start(provider=live_cfg.live_provider, speak=True)
+        player.start()
 
-            def mic_cb(indata, _frames, _t, _status) -> None:
-                if session.live is not None and not stop_event.is_set():
-                    data = bytes(indata)
-                    loop.call_soon_threadsafe(session.live.feed_audio, data)
+        def mic_cb(indata, _frames, _t, _status) -> None:
+            if session.live is not None and not stop_event.is_set():
+                data = bytes(indata)
+                loop.call_soon_threadsafe(session.live.feed_audio, data)
 
-            mic_stream = sd.RawInputStream(
-                samplerate=24_000,
-                channels=1,
-                dtype="int16",
-                blocksize=720,
-                callback=mic_cb,
-            )
-            mic_stream.start()
-            await stop_event.wait()
+        mic_stream = sd.RawInputStream(
+            samplerate=24_000,
+            channels=1,
+            dtype="int16",
+            blocksize=720,
+            callback=mic_cb,
+        )
+        mic_stream.start()
+        await stop_event.wait()
     except Exception as exc:
         emit_cb("error", f"Live realtime failed: {exc}", "")
     finally:

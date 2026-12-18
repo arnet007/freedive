@@ -35,7 +35,6 @@ from freefall.decide import get_decider
 from freefall.providers import get_provider
 from freefall.providers._http import aclose_all
 from freefall.safety import KillSwitch, SafetyGate
-from freefall.safety.acting import acting
 from freefall.tasks import TaskStore
 from freefall.telemetry import Telemetry
 
@@ -46,6 +45,9 @@ _RE_TURN = re.compile(r"turn\s+(\d+):")
 
 def emit(kind: str, text: str = "", extra: str = "") -> None:
     payload = json.dumps({"kind": kind, "text": text, "extra": extra}, ensure_ascii=False) + "\n"
+    if kind != "log":
+        sys.stderr.write(f"[{kind}] {text} {extra}".rstrip() + "\n")
+        sys.stderr.flush()
     if _CTRL_WRITER is not None:
         _CTRL_WRITER.write(payload.encode("utf-8"))
     else:
@@ -330,28 +332,8 @@ class PersistentWorker:
             ),
         )
 
-        def on_user_input(kind, keycode=None, at=None) -> None:
-            if self.waiting_confirm:
-                return
-            loop.call_soon_threadsafe(brain.interrupt, f"user {kind}", keycode, time.monotonic() if at is None else at)
-
-        executor.user_event_count = lambda: brain.takeovers
-        monitor = UserInputMonitor(
-            killswitch,
-            on_user_input=on_user_input if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(emit, "detail", "Stopped by Esc x2"),
-        ).start()
-        brain.user_idle = monitor.idle_for
-
-        if monitor.error and live:
-            monitor.stop()
-            tasks.close()
-            tele.close()
-            emit("error", f"Input monitor unavailable: {monitor.error}")
-            return
-
-        capturer.start()
         voice_task = None
+        monitor = None
         try:
             task_text = text_prompt
             if task_text is None:
@@ -359,6 +341,25 @@ class PersistentWorker:
                 voice_task = getattr(brain, "_voice_task", None)
                 if not task_text:
                     return
+
+            def on_user_input(kind, keycode=None, at=None) -> None:
+                if self.waiting_confirm:
+                    return
+                loop.call_soon_threadsafe(brain.interrupt, f"user {kind}", keycode, time.monotonic() if at is None else at)
+
+            executor.user_event_count = lambda: brain.takeovers
+            monitor = UserInputMonitor(
+                killswitch,
+                on_user_input=on_user_input if live else None,
+                on_kill=lambda: loop.call_soon_threadsafe(emit, "detail", "Stopped by Esc x2"),
+            ).start()
+            brain.user_idle = monitor.idle_for
+
+            if monitor.error and live:
+                emit("error", f"Input monitor unavailable: {monitor.error}")
+                return
+
+            capturer.start()
             emit("state", "thinking", task_text)
             request = tasks.add(task_text, activate=True)
             brain.note_task_id = request.id
@@ -370,8 +371,7 @@ class PersistentWorker:
                 decider=self._decider_spec,
                 config={k: v for k, v in self.cfg.public_dict().items() if k not in {"key_envs", "base_urls"}},
             )
-            with (acting() if live else contextlib.nullcontext()):
-                result = await brain.run(task_text)
+            result = await brain.run(task_text)
             if (rec := tasks.get(request.id)) and rec.status != "done":
                 tasks.done(request.id)
             summary = result.summary or result.error or result.status
@@ -380,13 +380,18 @@ class PersistentWorker:
             killswitch.trigger("cancelled")
             raise
         except Exception as exc:
+            import traceback
+
+            traceback.print_exc(file=sys.stderr)
+            self.continuous = False
             emit("error", str(exc))
         finally:
             if "request" in locals() and (rec := tasks.get(request.id)) and rec.status != "done":
                 tasks.done(request.id)
             executor.release_all()
             capturer.stop()
-            monitor.stop()
+            if monitor is not None:
+                monitor.stop()
             if voice_task is not None:
                 voice_task.cancel()
                 with contextlib.suppress(Exception):
