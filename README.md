@@ -95,3 +95,4 @@ Pass `--listen` to start continuous listening automatically on launch.
 
 * **Upstream project:** [**walidboulanouar/freefall**](https://github.com/walidboulanouar/freefall) ([Releases](https://github.com/walidboulanouar/freefall/releases)) — Created by [@walidboulanouar](https://github.com/walidboulanouar).
 * **Freedive** builds upon Freefall's desktop control engine, streaming planner, safety gate, voice/STT pipeline, and Gemini Live realtime agent to deliver an integrated Windows system tray, Skydive-style capture-excluded floating popup, persistent warm voice worker, and Windows UI Automation bridge.
+* **Modified Freefall CLI branch:** [`freefall-windows-enhancements`](https://github.com/arnet007/freedive/tree/freefall-windows-enhancements) (local `C:\Users\sumit\freefall-cli`, `windows-enhancements` branch) contains `ax_win.py`, Windows prompt shortcuts, verifier fixes, and Live grounding improvements.
