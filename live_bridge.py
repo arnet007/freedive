@@ -107,10 +107,14 @@ class WindowsLiveSession(Session):
     async def live_act(self, lines):
         if lines:
             self._emit_cb("state", "acting", "; ".join(lines[:2])[:80])
-        res = await super().live_act(lines)
-        for line in res:
-            self._emit_cb("detail", f"Live act: {line}", "")
-        return res
+        try:
+            res = await super().live_act(lines)
+            for line in res:
+                self._emit_cb("detail", f"Live act: {line}", "")
+            return res
+        finally:
+            if not self.stopping:
+                self._emit_cb("state", "listening", "Live listening...")
 
     def brain(self, provider=None, decider=None, planning=False, model=None):
         b = super().brain(provider=provider, decider=decider, planning=planning, model=model)
@@ -128,14 +132,19 @@ class WindowsLiveSession(Session):
                 self._emit_cb("error", str(data["error"]), "")
         elif kind == "say":
             self._emit_cb("say", str(data.get("text", "")), "")
-        elif kind == "input.transcript":
+        elif kind == "live.transcript":
+            role = data.get("role")
             txt = str(data.get("text", "")).strip()
-            if txt:
-                self._emit_cb("heard", txt, "")
-        elif kind == "assistant.say":
-            txt = str(data.get("text", "")).strip()
-            if txt:
-                self._emit_cb("detail", txt, "")
+            if txt and data.get("final"):
+                if role == "user":
+                    self._emit_cb("heard", txt, "")
+                elif role == "agent":
+                    self._emit_cb("detail", f"Live: {txt}", "")
+        elif kind == "live.activity":
+            if data.get("interrupted"):
+                self._player.clear()
+            elif data.get("who") == "user" and data.get("active"):
+                self._emit_cb("state", "listening", "Live listening...")
         elif kind == "computer.label.updated":
             lbl = str(data.get("label", ""))
             if lbl == "Working":
