@@ -60,6 +60,7 @@ class FloatingPopup:
         self._state = "idle"
         self._listening = False
         self._drag_offset = (0, 0)
+        self._last_app_hwnd = 0
 
         self.root.title("Freefall")
         self.root.overrideredirect(True)
@@ -100,7 +101,7 @@ class FloatingPopup:
             pady=2,
             font=("Segoe UI Semibold", 8),
             cursor="hand2",
-            command=self.on_cycle_mode,
+            command=self._handle_cycle_mode,
         )
         self.mode_btn.pack(side="left", padx=(6, 6))
 
@@ -117,7 +118,7 @@ class FloatingPopup:
             pady=2,
             font=("Segoe UI Semibold", 8),
             cursor="hand2",
-            command=self.on_ptt_once,
+            command=self._handle_ptt_once,
         )
         self.ptt_btn.pack(side="left", padx=(0, 6))
 
@@ -134,7 +135,7 @@ class FloatingPopup:
             pady=2,
             font=("Segoe UI Semibold", 8),
             cursor="hand2",
-            command=self.on_toggle_mic,
+            command=self._handle_toggle_mic,
         )
         self.mic_btn.pack(side="left", padx=(0, 6))
 
@@ -247,10 +248,40 @@ class FloatingPopup:
 
         self._apply_window_styles()
         self._position_bottom_center()
+        self._track_foreground()
 
     def _hwnd(self) -> int:
         self.root.update_idletasks()
         return ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+    def _track_foreground(self) -> None:
+        try:
+            fg = ctypes.windll.user32.GetForegroundWindow()
+            if fg and fg != self._hwnd():
+                self._last_app_hwnd = fg
+        except Exception:
+            pass
+        self.root.after(250, self._track_foreground)
+
+    def _restore_app_focus(self) -> None:
+        hwnd = self._last_app_hwnd
+        if not hwnd or hwnd == self._hwnd():
+            return
+        u32 = ctypes.windll.user32
+        if u32.IsWindow(hwnd):
+            u32.SetForegroundWindow(hwnd)
+
+    def _handle_cycle_mode(self) -> None:
+        self.on_cycle_mode()
+        self._restore_app_focus()
+
+    def _handle_ptt_once(self) -> None:
+        self._restore_app_focus()
+        self.on_ptt_once()
+
+    def _handle_toggle_mic(self) -> None:
+        self._restore_app_focus()
+        self.on_toggle_mic()
 
     def _apply_window_styles(self) -> None:
         hwnd = self._hwnd()
@@ -319,6 +350,7 @@ class FloatingPopup:
         if not text:
             return
         self.entry.delete(0, tk.END)
+        self._restore_app_focus()
         self.on_send_text(text)
 
     def _handle_action_btn(self) -> None:
@@ -330,6 +362,8 @@ class FloatingPopup:
     def _answer_confirm(self, approve: bool) -> None:
         self.confirm_frame.pack_forget()
         self._repack_height()
+        self._restore_app_focus()
+        self.root.update_idletasks()
         self.on_confirm(approve)
 
     def show(self, focus_input: bool = True) -> None:
