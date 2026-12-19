@@ -4,10 +4,33 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import json
+from pathlib import Path
+import time
 import tkinter as tk
 from typing import Callable
 
 from runner import RunMode
+
+DEFAULT_MACROS: list[tuple[str, str]] = [
+    ("New Tab", "Open a new Chrome tab"),
+    ("Close Tab", "Close the current Chrome tab"),
+    ("Desktop", "Press Win+D to show the desktop"),
+    ("Set Wallpaper", "Save this image to Downloads, open it in Windows Photos, set it as desktop background, and press Win+D"),
+]
+
+
+def _load_macros() -> list[tuple[str, str]]:
+    path = Path.home() / ".freefall" / "macros.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            out = [(str(item["label"]), str(item["prompt"])) for item in data if item.get("label") and item.get("prompt")]
+            if out:
+                return out[:6]
+    except Exception:
+        pass
+    return list(DEFAULT_MACROS)
 
 BG = "#11151C"
 SURFACE = "#1A202C"
@@ -46,6 +69,8 @@ class FloatingPopup:
         on_stop_task: Callable[[], None],
         on_cycle_mode: Callable[[], None],
         on_confirm: Callable[[bool], None],
+        on_open_log: Callable[[], None] | None = None,
+        on_open_runs: Callable[[], None] | None = None,
     ) -> None:
         self.root = root
         self.on_send_text = on_send_text
@@ -54,9 +79,13 @@ class FloatingPopup:
         self.on_stop_task = on_stop_task
         self.on_cycle_mode = on_cycle_mode
         self.on_confirm = on_confirm
+        self.on_open_log = on_open_log or (lambda: None)
+        self.on_open_runs = on_open_runs or (lambda: None)
 
         self._visible = True
         self._click_through = False
+        self._history_open = False
+        self._history: list[str] = []
         self._state = "idle"
         self._listening = False
         self._drag_offset = (0, 0)
@@ -138,6 +167,23 @@ class FloatingPopup:
             command=self._handle_toggle_mic,
         )
         self.mic_btn.pack(side="left", padx=(0, 6))
+
+        self.history_btn = tk.Button(
+            self.header,
+            text="▾",
+            bg=BG,
+            fg=MUTED,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+            relief="flat",
+            bd=0,
+            padx=5,
+            pady=1,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+            command=self._toggle_history,
+        )
+        self.history_btn.pack(side="right", padx=(0, 2))
 
         self.hide_btn = tk.Button(
             self.header,
@@ -241,6 +287,73 @@ class FloatingPopup:
         )
         self.action_btn.pack(side="right")
 
+        # Quick action macro pills
+        self.macros_row = tk.Frame(self.card, bg=BG)
+        self.macros_row.pack(fill="x", pady=(6, 0))
+        for label, prompt in _load_macros():
+            tk.Button(
+                self.macros_row,
+                text=label,
+                bg=SURFACE,
+                fg=MUTED,
+                activebackground="#263042",
+                activeforeground=TEXT,
+                relief="flat",
+                bd=0,
+                padx=7,
+                pady=2,
+                font=("Segoe UI", 8),
+                cursor="hand2",
+                command=lambda p=prompt: self._run_macro(p),
+            ).pack(side="left", padx=(0, 5))
+
+        # Collapsible action history drawer (hidden by default)
+        self.history_frame = tk.Frame(self.card, bg=SURFACE, padx=8, pady=6)
+        hist_hdr = tk.Frame(self.history_frame, bg=SURFACE)
+        hist_hdr.pack(fill="x", pady=(0, 4))
+        tk.Label(hist_hdr, text="Recent actions", bg=SURFACE, fg=MUTED, font=("Segoe UI Semibold", 8)).pack(side="left")
+        tk.Button(
+            hist_hdr,
+            text="Runs",
+            bg=BG,
+            fg=MUTED,
+            activebackground="#263042",
+            activeforeground=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            font=("Segoe UI", 8),
+            cursor="hand2",
+            command=self.on_open_runs,
+        ).pack(side="right", padx=(4, 0))
+        tk.Button(
+            hist_hdr,
+            text="Open Log",
+            bg=BG,
+            fg=ACCENT,
+            activebackground="#263042",
+            activeforeground=TEXT,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            font=("Segoe UI", 8),
+            cursor="hand2",
+            command=self.on_open_log,
+        ).pack(side="right")
+        self.history_lbl = tk.Label(
+            self.history_frame,
+            text="No actions yet.",
+            bg=SURFACE,
+            fg=TEXT,
+            font=("Consolas", 8),
+            anchor="w",
+            justify="left",
+            wraplength=430,
+        )
+        self.history_lbl.pack(fill="x")
+
         # Drag bindings on header & status label
         for widget in (self.header, self.status_lbl, self.dot):
             widget.bind("<ButtonPress-1>", self._start_drag)
@@ -330,12 +443,41 @@ class FloatingPopup:
         y = wa.bottom - h - 18
         self.root.geometry(f"{w}x{h}+{x}+{y}")
 
+    def _toggle_history(self) -> None:
+        self._history_open = not self._history_open
+        if self._history_open:
+            self.history_frame.pack(fill="x", pady=(6, 0))
+            self.history_btn.config(text="▴", fg=ACCENT)
+        else:
+            self.history_frame.pack_forget()
+            self.history_btn.config(text="▾", fg=MUTED)
+        self._repack_height()
+
+    def add_history(self, text: str) -> None:
+        clean = " ".join(text.strip().split())
+        if not clean:
+            return
+        stamp = time.strftime("%H:%M:%S")
+        self._history.append(f"{stamp}  {clean[:68]}")
+        self._history = self._history[-8:]
+        self.history_lbl.config(text="\n".join(self._history))
+        if self._history_open:
+            self._repack_height()
+
+    def _run_macro(self, prompt: str) -> None:
+        self._restore_app_focus()
+        self.on_send_text(prompt)
+
     def _repack_height(self) -> None:
         self.root.update_idletasks()
         w = 470
+        old_h = self.root.winfo_height()
         h = self.root.winfo_reqheight()
         x = self.root.winfo_x()
         y = self.root.winfo_y()
+        # Grow/shrink upward so expanding History keeps the bottom edge anchored
+        if old_h > 1 and h != old_h:
+            y = max(0, y + (old_h - h))
         self.root.geometry(f"{w}x{h}+{x}+{y}")
 
     def _start_drag(self, event: tk.Event) -> None:

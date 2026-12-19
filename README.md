@@ -37,7 +37,14 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * [`worker.py`](worker.py) automatically marks completed/aborted tasks `done` in `%USERPROFILE%\.freefall\tasks.sqlite` so stale tasks do not accumulate in future prompts.
 
 ### 6. Live Realtime Voice Bridge (`live_bridge.py`)
-* Local `Session` subclass (`WindowsLiveSession`) connecting Freefall's `LiveAgent` (`gemini-live:gemini-live-1`) to Windows `SendInput`, `mss` screen capture, and 24 kHz `sounddevice` mic input + audio playback.
+* Local `Session` subclass (`WindowsLiveSession`) connecting Freefall's `LiveAgent` (`gemini-live:gemini-live-1`) to Windows `SendInput`, `mss` screen capture, foreground Windows UI Automation (`ax.query`), and 24 kHz `sounddevice` mic input + audio playback.
+* Automatically flushes partial user transcripts, stops cleanly on Gemini quota errors (`code=1011`) or repeated refusal loops, and labels `DRY-RUN simulated` mode clearly.
+
+### 7. Desktop Polish, Profiles & Click Feedback (`profiles.py`, `ripple.py`, `startup.py`)
+* **OpenRouter balance & Profile switcher** ([`profiles.py`](profiles.py)): Displays remaining OpenRouter credits right in the tray menu with **Refresh OpenRouter Balance**, and switches `config.toml` between **Cloud Accurate** (`claude-sonnet-5.5`), **Cloud Fast** (`gemini-3.5-flash-lite`), and **Local (Ollama)** (auto-detects installed models).
+* **Click-target ripple overlay** ([`ripple.py`](ripple.py)): Draws a brief capture-excluded, click-through ring at target screen coordinates for pointer actions (`Show Click Ripple` toggle in tray menu).
+* **Action History & Quick Action macros** ([`popup.py`](popup.py)): Collapsible recent-actions drawer (`▾`) with **Open Log** / **Runs** buttons plus 1-click quick action pills (`New Tab`, `Close Tab`, `Desktop`, `Set Wallpaper`; customizable via `%USERPROFILE%\.freefall\macros.json`).
+* **Start with Windows** ([`startup.py`](startup.py)): Creates/removes `Freedive.lnk` in your Windows Startup folder directly from the tray menu.
 
 ---
 
@@ -46,14 +53,17 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | Path | Purpose |
 |---|---|
 | `app.py` | Main tray + popup coordinator |
-| `popup.py` | Floating borderless Tkinter UI (`WDA_EXCLUDEFROMCAPTURE`, `WS_EX_TRANSPARENT`) |
+| `popup.py` | Floating borderless Tkinter UI (`WDA_EXCLUDEFROMCAPTURE`, `WS_EX_TRANSPARENT`, macros, history) |
 | `tray_icon.py` | Win32 `Shell_NotifyIcon` tray icon, menu, and global hotkeys |
 | `worker.py` | Persistent Freefall worker process (`whisper:turbo` kept hot in RAM) |
 | `runner.py` | Loopback TCP supervisor for `worker.py` |
 | `tts.py` | Non-blocking Windows `SAPI.SpVoice` speaker |
-| `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice |
+| `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
+| `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
+| `ripple.py` | Capture-excluded, click-through pointer ripple overlay |
+| `startup.py` | Windows Startup folder shortcut toggle |
 | `env_utils.py` | Windows Registry env loader (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`) & single-instance mutex |
-| `launch.cmd` | Launches `app.py` via `pythonw.exe` (used by Desktop shortcut `Freefall Voice.lnk`) |
+| `launch.cmd` | Launches `app.py` via `pythonw.exe` (used by Desktop/Startup shortcuts) |
 
 ## Active Configuration (`%USERPROFILE%\.config\freefall\config.toml`)
 * **Planner (`provider`):** `openrouter:anthropic/claude-sonnet-5.5`

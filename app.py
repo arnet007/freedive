@@ -14,10 +14,12 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from env_utils import RUNS_DIR, acquire_single_instance  # noqa: E402
+from env_utils import APP_DIR as ENV_APP_DIR, RUNS_DIR, acquire_single_instance  # noqa: E402
 from popup import FloatingPopup  # noqa: E402
 from profiles import apply_profile, fetch_openrouter_balance, read_active_profile  # noqa: E402
+from ripple import ClickRippleOverlay  # noqa: E402
 from runner import FreefallRunner, RunMode, RunnerEvent  # noqa: E402
+from startup import is_startup_enabled, set_startup_enabled  # noqa: E402
 from tray_icon import Win32TrayIcon  # noqa: E402
 from tts import Speaker  # noqa: E402
 
@@ -42,6 +44,7 @@ class FreefallTrayApp:
         self._active_profile = read_active_profile()
 
         self.speaker = Speaker(enabled=True)
+        self.ripple = ClickRippleOverlay(self.root, enabled=True)
         self.runner = FreefallRunner(self.runner_events)
         self.popup = FloatingPopup(
             self.root,
@@ -51,6 +54,8 @@ class FreefallTrayApp:
             on_stop_task=self.runner.cancel_current_task,
             on_cycle_mode=self._on_cycle_mode,
             on_confirm=self._on_confirm,
+            on_open_log=self._open_worker_log,
+            on_open_runs=self._open_runs_folder,
         )
         self.tray = Win32TrayIcon(
             self.tray_actions,
@@ -60,7 +65,7 @@ class FreefallTrayApp:
                 self.runner.mode,
                 self.speaker.enabled,
             ),
-            get_extra=lambda: (self._balance_text, self._active_profile),
+            get_extra=lambda: (self._balance_text, self._active_profile, is_startup_enabled(), self.ripple.enabled),
         )
         self.tray.start()
         self._refresh_balance_async()
@@ -154,6 +159,25 @@ class FreefallTrayApp:
             self._detail = f"Profile switch failed: {exc}"
         self._refresh_ui()
 
+    def _toggle_startup(self) -> None:
+        try:
+            new_state = set_startup_enabled(not is_startup_enabled())
+            self._detail = "Start with Windows: ON" if new_state else "Start with Windows: OFF"
+        except Exception as exc:
+            self._state = "error"
+            self._detail = f"Startup toggle failed: {exc}"
+        self._refresh_ui()
+
+    def _toggle_ripple(self) -> None:
+        on = self.ripple.toggle()
+        self._detail = "Click ripple: ON" if on else "Click ripple: OFF"
+        self._refresh_ui()
+
+    def _open_worker_log(self) -> None:
+        log_path = ENV_APP_DIR / "worker.log"
+        if log_path.exists():
+            os.startfile(str(log_path))
+
     def _open_runs_folder(self) -> None:
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
         os.startfile(str(RUNS_DIR))
@@ -185,6 +209,12 @@ class FreefallTrayApp:
                 self._set_profile(arg)
             elif action == "refresh_balance":
                 self._refresh_balance_async(notify_popup=True)
+            elif action == "toggle_startup":
+                self._toggle_startup()
+            elif action == "toggle_ripple":
+                self._toggle_ripple()
+            elif action == "open_log":
+                self._open_worker_log()
             elif action == "open_runs":
                 self._open_runs_folder()
             elif action == "quit":
@@ -202,24 +232,34 @@ class FreefallTrayApp:
                 self._state = ev.text
                 if ev.extra:
                     self._detail = ev.extra
+                if ev.text == "acting" and ev.extra:
+                    self.ripple.show_for_command(ev.extra)
+                    self.popup.add_history(f"→ {ev.extra}")
             elif ev.kind == "heard":
                 self._detail = f'Heard: "{ev.text}"'
+                self.popup.add_history(f'Heard: "{ev.text}"')
             elif ev.kind == "say":
                 self._detail = ev.text
                 self.speaker.say(ev.text)
             elif ev.kind == "detail":
                 self._detail = ev.text
+                if ev.text.startswith("Live act: "):
+                    self.ripple.show_for_command(ev.text)
+                    self.popup.add_history(ev.text.removeprefix("Live act: "))
             elif ev.kind == "confirm":
                 self._state = "confirm"
                 self._detail = "Waiting for your confirmation"
+                self.popup.add_history(ev.text)
                 self.popup.show_confirmation(ev.text)
                 self.speaker.say("Confirmation needed.")
             elif ev.kind == "finished":
                 self._state = "listening" if self.runner.continuous_voice else "idle"
                 self._detail = f"Done: {ev.text}"
+                self.popup.add_history(f"✓ {ev.text}")
             elif ev.kind == "error":
                 self._state = "error"
                 self._detail = ev.text
+                self.popup.add_history(f"✗ {ev.text}")
             self._refresh_ui()
 
         self.root.after(60, self._poll)

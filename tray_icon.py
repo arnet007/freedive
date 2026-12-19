@@ -35,6 +35,9 @@ ID_REFRESH_BALANCE = 1013
 ID_PROFILE_CLOUD_ACCURATE = 1014
 ID_PROFILE_CLOUD_FAST = 1015
 ID_PROFILE_LOCAL = 1016
+ID_TOGGLE_STARTUP = 1017
+ID_TOGGLE_RIPPLE = 1018
+ID_OPEN_LOG = 1019
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -75,11 +78,11 @@ class Win32TrayIcon:
         self,
         action_queue: queue.Queue[tuple[str, str]],
         get_state: Callable[[], tuple[str, bool, str, bool]],
-        get_extra: Callable[[], tuple[str, str]] | None = None,
+        get_extra: Callable[[], tuple[str, str, bool, bool]] | None = None,
     ) -> None:
         self.actions = action_queue
         self.get_state = get_state
-        self.get_extra = get_extra or (lambda: ("OpenRouter: checking...", "cloud_accurate"))
+        self.get_extra = get_extra or (lambda: ("OpenRouter: checking...", "cloud_accurate", False, True))
         self.icon_paths = ensure_state_icons()
         self._hicons: dict[str, int] = {}
         self._hwnd: int = 0
@@ -212,7 +215,7 @@ class Win32TrayIcon:
             win32gui.AppendMenu(mode_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, mode_menu, "Mode")
 
-        balance_text, active_profile = self.get_extra()
+        balance_text, active_profile, startup_on, ripple_on = self.get_extra()
         profile_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
             (ID_PROFILE_CLOUD_ACCURATE, "Cloud Accurate (claude-sonnet-5.5)", "cloud_accurate"),
@@ -223,9 +226,15 @@ class Win32TrayIcon:
             win32gui.AppendMenu(profile_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, profile_menu, "Profile")
 
+        ripple_flag = win32con.MF_STRING | (win32con.MF_CHECKED if ripple_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, ripple_flag, ID_TOGGLE_RIPPLE, "Show Click Ripple")
+        startup_flag = win32con.MF_STRING | (win32con.MF_CHECKED if startup_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, startup_flag, ID_TOGGLE_STARTUP, "Start with Windows")
+
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_BALANCE_INFO, balance_text)
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_REFRESH_BALANCE, "Refresh OpenRouter Balance")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_LOG, "Open Worker Log")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_RUNS, "Open Runs Folder")
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_EXIT, "Exit Freefall")
@@ -270,6 +279,12 @@ class Win32TrayIcon:
             self.actions.put(("set_profile", "cloud_fast"))
         elif cmd == ID_PROFILE_LOCAL:
             self.actions.put(("set_profile", "local"))
+        elif cmd == ID_TOGGLE_STARTUP:
+            self.actions.put(("toggle_startup", ""))
+        elif cmd == ID_TOGGLE_RIPPLE:
+            self.actions.put(("toggle_ripple", ""))
+        elif cmd == ID_OPEN_LOG:
+            self.actions.put(("open_log", ""))
         elif cmd == ID_OPEN_RUNS:
             self.actions.put(("open_runs", ""))
         elif cmd == ID_EXIT:
