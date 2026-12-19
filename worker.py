@@ -76,7 +76,9 @@ class PersistentWorker:
         self.active_killswitch: KillSwitch | None = None
         self.confirm_future: asyncio.Future[bool] | None = None
         self.waiting_confirm = False
+        self._confirm_grace_until = 0.0
         self.live_stop_event: asyncio.Event | None = None
+        self._last_live_error: str | None = None
 
         self.continuous = False
         self.mode = "live_noconfirm"
@@ -153,6 +155,7 @@ class PersistentWorker:
         from live_bridge import run_live_realtime
 
         self._ensure_resources(need_stt=False)
+        self._last_live_error = None
         stop_ev = asyncio.Event()
         self.live_stop_event = stop_ev
         loop = asyncio.get_running_loop()
@@ -165,13 +168,15 @@ class PersistentWorker:
             return fut
 
         try:
-            await run_live_realtime(
+            err = await run_live_realtime(
                 self.cfg,
                 mode=mode,
                 emit_cb=emit,
                 confirm_cb=ask_live_confirm,
                 stop_event=stop_ev,
             )
+            if err:
+                self._last_live_error = err
         finally:
             self.waiting_confirm = False
             self.confirm_future = None
@@ -349,6 +354,8 @@ class PersistentWorker:
             def on_user_input(kind, keycode=None, at=None) -> None:
                 if self.waiting_confirm:
                     return
+                if kind == "mouse_move" and time.monotonic() < self._confirm_grace_until:
+                    return
                 loop.call_soon_threadsafe(brain.interrupt, f"user {kind}", keycode, time.monotonic() if at is None else at)
 
             executor.user_event_count = lambda: brain.takeovers
@@ -402,6 +409,10 @@ class PersistentWorker:
                     await asyncio.gather(voice_task, return_exceptions=True)
             tasks.close()
             tele.close()
+            if tele.path is not None:
+                with contextlib.suppress(OSError):
+                    if tele.path.exists() and tele.path.stat().st_size == 0:
+                        tele.path.unlink()
             self.active_killswitch = None
 
     async def run_loop(self) -> None:
@@ -440,7 +451,11 @@ class PersistentWorker:
                 self._cancel_active()
                 self.active_task = asyncio.create_task(self._run_live_realtime_session(self.mode))
                 await self._wait_active_or_cmd()
-                emit("state", "idle", "Live realtime ended")
+                if self._last_live_error:
+                    emit("error", self._last_live_error)
+                    self._last_live_error = None
+                else:
+                    emit("state", "idle", "Live realtime ended")
             elif cmd == "ptt_once":
                 self.mode = msg.get("mode", self.mode)
                 self.continuous = False
@@ -466,8 +481,11 @@ class PersistentWorker:
                     if not self.continuous:
                         emit("state", "idle")
             elif cmd == "confirm":
+                approve = bool(msg.get("approve"))
+                if approve:
+                    self._confirm_grace_until = time.monotonic() + 2.0
                 if self.confirm_future is not None and not self.confirm_future.done():
-                    self.confirm_future.set_result(bool(msg.get("approve")))
+                    self.confirm_future.set_result(approve)
 
         await aclose_all()
 
@@ -484,8 +502,11 @@ class PersistentWorker:
                 msg = cmd_wait.result()
                 cmd = msg.get("cmd")
                 if cmd == "confirm":
+                    approve = bool(msg.get("approve"))
+                    if approve:
+                        self._confirm_grace_until = time.monotonic() + 2.0
                     if self.confirm_future is not None and not self.confirm_future.done():
-                        self.confirm_future.set_result(bool(msg.get("approve")))
+                        self.confirm_future.set_result(approve)
                 elif cmd == "set_mode":
                     self.mode = msg.get("mode", self.mode)
                 else:

@@ -112,8 +112,10 @@ class FreefallTrayApp:
         self._refresh_ui()
 
     def _on_cycle_mode(self) -> None:
-        idx = MODES.index(self.runner.mode)
-        self._set_mode(MODES[(idx + 1) % len(MODES)])
+        # Keep the popup pill strictly between LIVE and LIVE+ASK so clicks never
+        # silently drop into simulated DRY mode; DRY stays in the tray menu.
+        next_mode: RunMode = "live_confirm" if self.runner.mode == "live_noconfirm" else "live_noconfirm"
+        self._set_mode(next_mode)
 
     def _set_mode(self, mode: RunMode) -> None:
         self.runner.set_mode(mode)

@@ -78,6 +78,18 @@ class _AudioPlayer:
             self._stream = None
 
 
+def _format_live_error(raw: str) -> str:
+    low = raw.lower()
+    if "quota" in low or "1011" in low or "429" in low or "rate limit" in low:
+        return "Gemini Live quota exceeded — use Ctrl+Alt+P / Ctrl+Alt+M (whisper:turbo + OpenRouter)."
+    return f"Live realtime failed: {raw}"
+
+
+def _is_refusal_reply(text: str) -> bool:
+    low = text.lower()
+    return "just a language model" in low or "can't help with that" in low or "cannot help with that" in low
+
+
 class WindowsLiveSession(Session):
     """Local Session bridge executing LiveAgent actions on Windows via SendInput."""
 
@@ -90,6 +102,7 @@ class WindowsLiveSession(Session):
         confirm_cb: Callable[[str], asyncio.Future[bool]],
         player: _AudioPlayer,
         user_idle_fn: Callable[[], float],
+        stop_event: asyncio.Event | None = None,
     ) -> None:
         super().__init__(cfg, ws=None)
         self.mode = mode  # "drive" or "dry-run"
@@ -102,7 +115,17 @@ class WindowsLiveSession(Session):
         self._confirm_cb = confirm_cb
         self._player = player
         self._user_idle_fn = user_idle_fn
+        self._stop_event = stop_event
         self._input_backend = make_input_backend(mode != "dry-run")
+        self._user_transcript_buf = ""
+        self._refusal_streak = 0
+        self.stop_reason: str | None = None
+
+    def _flush_user_transcript(self) -> None:
+        txt = self._user_transcript_buf.strip()
+        if txt:
+            self._user_transcript_buf = ""
+            self._emit_cb("heard", txt, "")
 
     async def live_act(self, lines):
         if lines:
@@ -130,7 +153,11 @@ class WindowsLiveSession(Session):
                 suffix = " [DRY-RUN simulated]" if self.mode == "dry-run" else ""
                 self._emit_cb("state", "listening", f"Live ({data.get('provider', 'gemini-live')}){suffix}...")
             elif data.get("error"):
-                self._emit_cb("error", str(data["error"]), "")
+                msg = _format_live_error(str(data["error"]))
+                self.stop_reason = msg
+                self._emit_cb("error", msg, "")
+                if self._stop_event is not None:
+                    self._stop_event.set()
         elif kind == "error":
             self._emit_cb("error", str(data.get("message") or data.get("code") or "Error"), "")
         elif kind == "done":
@@ -141,16 +168,39 @@ class WindowsLiveSession(Session):
         elif kind == "live.transcript":
             role = data.get("role")
             txt = str(data.get("text", "")).strip()
-            if txt and data.get("final"):
-                if role == "user":
-                    self._emit_cb("heard", txt, "")
-                elif role == "agent":
+            if role == "user":
+                if txt:
+                    if data.get("final"):
+                        self._user_transcript_buf = ""
+                        self._emit_cb("heard", txt, "")
+                    else:
+                        self._user_transcript_buf = txt
+            elif role == "agent":
+                # Flush buffered user input before Gemini's reply even if finished=true never arrived.
+                self._flush_user_transcript()
+                if txt and data.get("final"):
                     self._emit_cb("detail", f"Live: {txt}", "")
+                    if _is_refusal_reply(txt):
+                        self._refusal_streak += 1
+                        if self._refusal_streak >= 2:
+                            msg = (
+                                "Gemini Live hit a refusal loop — stopped. "
+                                "Use Ctrl+Alt+P / Ctrl+Alt+M, or press Ctrl+Alt+L to restart fresh."
+                            )
+                            self.stop_reason = msg
+                            self._emit_cb("error", msg, "")
+                            if self._stop_event is not None:
+                                self._stop_event.set()
+                    else:
+                        self._refusal_streak = 0
         elif kind == "live.activity":
             if data.get("interrupted"):
                 self._player.clear()
-            elif data.get("who") == "user" and data.get("active"):
-                self._emit_cb("state", "listening", "Live listening...")
+            elif data.get("who") == "user":
+                if data.get("active"):
+                    self._emit_cb("state", "listening", "Live listening...")
+                else:
+                    self._flush_user_transcript()
         elif kind == "computer.label.updated":
             lbl = str(data.get("label", ""))
             if lbl == "Working":
@@ -181,8 +231,8 @@ async def run_live_realtime(
     emit_cb: Callable[[str, str, str], None],
     confirm_cb: Callable[[str], asyncio.Future[bool]],
     stop_event: asyncio.Event,
-) -> None:
-    """Run one Live realtime session until stop_event or Esc x2."""
+) -> str | None:
+    """Run one Live realtime session until stop_event or Esc x2. Returns an error message if stopped by failure."""
     live_cfg = copy.copy(cfg)
     # LiveAgent refuses when cfg.stt is local; switch copy to cloud so live_start runs
     live_cfg.stt = "gemini:gemini-3.5-flash-lite"
@@ -210,8 +260,9 @@ async def run_live_realtime(
 
     if monitor.error and live:
         monitor.stop()
-        emit_cb("error", f"Input monitor unavailable: {monitor.error}", "")
-        return
+        msg = f"Input monitor unavailable: {monitor.error}"
+        emit_cb("error", msg, "")
+        return msg
 
     session = WindowsLiveSession(
         live_cfg,
@@ -220,6 +271,7 @@ async def run_live_realtime(
         confirm_cb=confirm_cb,
         player=player,
         user_idle_fn=monitor.idle_for,
+        stop_event=stop_event,
     )
     session.confirmations = mode != "live_noconfirm"
 
@@ -238,7 +290,7 @@ async def run_live_realtime(
     mic_stream: sd.RawInputStream | None = None
     capturer.start()
     try:
-        await session.live_start(provider=live_cfg.live_provider, speak=True)
+        await asyncio.wait_for(session.live_start(provider=live_cfg.live_provider, speak=True), timeout=15.0)
         player.start()
 
         def mic_cb(indata, _frames, _t, _status) -> None:
@@ -255,9 +307,16 @@ async def run_live_realtime(
         )
         mic_stream.start()
         await stop_event.wait()
+    except asyncio.TimeoutError:
+        msg = "Gemini Live timed out while connecting — use Ctrl+Alt+P / Ctrl+Alt+M (whisper:turbo + OpenRouter)."
+        session.stop_reason = msg
+        emit_cb("error", msg, "")
     except Exception as exc:
-        emit_cb("error", f"Live realtime failed: {exc}", "")
+        msg = _format_live_error(str(exc))
+        session.stop_reason = msg
+        emit_cb("error", msg, "")
     finally:
+        session._flush_user_transcript()
         if mic_stream is not None:
             with contextlib.suppress(Exception):
                 mic_stream.stop()
@@ -267,3 +326,4 @@ async def run_live_realtime(
             await session.live_stop(notify=False)
         capturer.stop()
         monitor.stop()
+    return session.stop_reason
