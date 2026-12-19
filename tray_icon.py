@@ -18,6 +18,7 @@ from env_utils import ICON_DIR
 WM_TRAYICON = win32con.WM_USER + 20
 WM_UPDATE_STATE = win32con.WM_USER + 21
 WM_QUIT_TRAY = win32con.WM_USER + 22
+WM_SET_CONFIRM_HOTKEYS = win32con.WM_USER + 23
 
 ID_SHOW_HIDE = 1001
 ID_TOGGLE_MIC = 1002
@@ -38,12 +39,16 @@ ID_PROFILE_LOCAL = 1016
 ID_TOGGLE_STARTUP = 1017
 ID_TOGGLE_RIPPLE = 1018
 ID_OPEN_LOG = 1019
+ID_TOGGLE_ORB = 1020
+ID_TOGGLE_DRAW = 1021
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
 HOTKEY_PTT_ONCE = 3
 HOTKEY_CANCEL = 4
 HOTKEY_LIVE_REALTIME = 5
+HOTKEY_CONFIRM_ALLOW = 6
+HOTKEY_CONFIRM_DENY = 7
 
 STATE_COLORS: dict[str, tuple[str, str]] = {
     "idle": ("#1E2430", "#8B95A5"),
@@ -78,15 +83,16 @@ class Win32TrayIcon:
         self,
         action_queue: queue.Queue[tuple[str, str]],
         get_state: Callable[[], tuple[str, bool, str, bool]],
-        get_extra: Callable[[], tuple[str, str, bool, bool]] | None = None,
+        get_extra: Callable[[], tuple[str, str, bool, bool, bool, bool]] | None = None,
     ) -> None:
         self.actions = action_queue
         self.get_state = get_state
-        self.get_extra = get_extra or (lambda: ("OpenRouter: checking...", "cloud_accurate", False, True))
+        self.get_extra = get_extra or (lambda: ("OpenRouter: checking...", "cloud_accurate", False, True, True, True))
         self.icon_paths = ensure_state_icons()
         self._hicons: dict[str, int] = {}
         self._hwnd: int = 0
         self._current_state = "idle"
+        self._confirm_hotkeys_on = False
         self._taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
@@ -100,6 +106,13 @@ class Win32TrayIcon:
         if self._hwnd:
             try:
                 win32api.PostMessage(self._hwnd, WM_UPDATE_STATE, 0, 0)
+            except Exception:
+                pass
+
+    def set_confirm_hotkeys(self, active: bool) -> None:
+        if self._hwnd:
+            try:
+                win32api.PostMessage(self._hwnd, WM_SET_CONFIRM_HOTKEYS, 1 if active else 0, 0)
             except Exception:
                 pass
 
@@ -215,7 +228,7 @@ class Win32TrayIcon:
             win32gui.AppendMenu(mode_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, mode_menu, "Mode")
 
-        balance_text, active_profile, startup_on, ripple_on = self.get_extra()
+        balance_text, active_profile, startup_on, ripple_on, compact_on, draw_on = self.get_extra()
         profile_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
             (ID_PROFILE_CLOUD_ACCURATE, "Cloud Accurate (claude-sonnet-5.5)", "cloud_accurate"),
@@ -226,6 +239,10 @@ class Win32TrayIcon:
             win32gui.AppendMenu(profile_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, profile_menu, "Profile")
 
+        orb_flag = win32con.MF_STRING | (win32con.MF_CHECKED if compact_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, orb_flag, ID_TOGGLE_ORB, "Compact Orb Mode")
+        draw_flag = win32con.MF_STRING | (win32con.MF_CHECKED if draw_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, draw_flag, ID_TOGGLE_DRAW, "Show Screen Drawings")
         ripple_flag = win32con.MF_STRING | (win32con.MF_CHECKED if ripple_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(menu, ripple_flag, ID_TOGGLE_RIPPLE, "Show Click Ripple")
         startup_flag = win32con.MF_STRING | (win32con.MF_CHECKED if startup_on else win32con.MF_UNCHECKED)
@@ -281,6 +298,10 @@ class Win32TrayIcon:
             self.actions.put(("set_profile", "local"))
         elif cmd == ID_TOGGLE_STARTUP:
             self.actions.put(("toggle_startup", ""))
+        elif cmd == ID_TOGGLE_ORB:
+            self.actions.put(("toggle_orb", ""))
+        elif cmd == ID_TOGGLE_DRAW:
+            self.actions.put(("toggle_draw", ""))
         elif cmd == ID_TOGGLE_RIPPLE:
             self.actions.put(("toggle_ripple", ""))
         elif cmd == ID_OPEN_LOG:
@@ -297,6 +318,19 @@ class Win32TrayIcon:
         if msg == WM_UPDATE_STATE:
             self._modify_tray_icon()
             return 0
+        if msg == WM_SET_CONFIRM_HOTKEYS:
+            user32 = ctypes.windll.user32
+            want = bool(wparam)
+            if want and not self._confirm_hotkeys_on:
+                cmods = win32con.MOD_ALT | 0x4000  # MOD_NOREPEAT
+                user32.RegisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW, cmods, ord("Y"))
+                user32.RegisterHotKey(hwnd, HOTKEY_CONFIRM_DENY, cmods, ord("N"))
+                self._confirm_hotkeys_on = True
+            elif not want and self._confirm_hotkeys_on:
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW)
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_DENY)
+                self._confirm_hotkeys_on = False
+            return 0
         if msg == WM_QUIT_TRAY:
             user32 = ctypes.windll.user32
             user32.UnregisterHotKey(hwnd, HOTKEY_TOGGLE_POPUP)
@@ -304,6 +338,10 @@ class Win32TrayIcon:
             user32.UnregisterHotKey(hwnd, HOTKEY_PTT_ONCE)
             user32.UnregisterHotKey(hwnd, HOTKEY_CANCEL)
             user32.UnregisterHotKey(hwnd, HOTKEY_LIVE_REALTIME)
+            if self._confirm_hotkeys_on:
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW)
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_DENY)
+                self._confirm_hotkeys_on = False
             self._remove_tray_icon()
             win32gui.DestroyWindow(hwnd)
             win32gui.PostQuitMessage(0)
@@ -319,6 +357,10 @@ class Win32TrayIcon:
                 self.actions.put(("cancel", ""))
             elif wparam == HOTKEY_LIVE_REALTIME:
                 self.actions.put(("live_realtime", ""))
+            elif wparam == HOTKEY_CONFIRM_ALLOW:
+                self.actions.put(("confirm_hotkey", "allow"))
+            elif wparam == HOTKEY_CONFIRM_DENY:
+                self.actions.put(("confirm_hotkey", "deny"))
             return 0
         if msg == WM_TRAYICON:
             if lparam == win32con.WM_LBUTTONUP:

@@ -27,6 +27,7 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * `Ctrl+Alt+M` — Start / Stop continuous voice listening loop
   * `Ctrl+Alt+L` — Start Gemini Live realtime voice + screen mode
   * `Ctrl+Alt+X` — Abort current task immediately (in addition to `Esc` twice)
+  * `Alt+Y` / `Alt+N` — Allow / Deny pending confirmation (active **only** while confirmation tooltip is open)
 
 ### 4. Windows UI Automation (`ax_win.py` in `%USERPROFILE%\freefall-cli`)
 * Pure `ctypes` COM vtable integration with `UIAutomationCore.dll` (`IUIAutomation`) in `%USERPROFILE%\freefall-cli\src\freefall\act\ax_win.py`, wired into `cli.py` and `worker.py`.
@@ -46,6 +47,11 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Action History & Quick Action macros** ([`popup.py`](popup.py)): Collapsible recent-actions drawer (`▾`) with **Open Log** / **Runs** buttons plus 1-click quick action pills (`New Tab`, `Close Tab`, `Desktop`, `Set Wallpaper`; customizable via `%USERPROFILE%\.freefall\macros.json`).
 * **Start with Windows** ([`startup.py`](startup.py)): Creates/removes `Freedive.lnk` in your Windows Startup folder directly from the tray menu.
 
+### 8. Skydive-Inspired Compact Orb, Screen Drawings & Inline Confirm Tooltip (`orb.py`, `overlay.py`)
+* **Top-center compact pulsing orb** ([`orb.py`](orb.py)): Always-on-top, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`), draggable translucent orb with a compact status pill underneath (`Idle`, `Listening`, `Working`, `Confirm`, `Error`) and quick stop (`■`) / PTT (`●`) dot. Click the orb or press `Ctrl+Alt+Space` to toggle the full popup card. UI toggles (`Compact Orb Mode`, `Show Screen Drawings`, `Show Click Ripple`) and orb position persist in `%USERPROFILE%\.freefall\ui.json`.
+* **Transparent `ink.draw` screen overlay & floating captions** ([`overlay.py`](overlay.py)): Full-screen click-through, capture-excluded canvas rendering `circle`, `rect`, `arrow`, `label`, `step`, `answer`, and `clear` events from both standard dispatch and Gemini Live, plus borderless floating `say` captions directly below the top orb (`Show Screen Drawings` toggle in tray menu).
+* **Inline target-anchored confirmation tooltip** ([`overlay.py`](overlay.py), [`tray_icon.py`](tray_icon.py)): Sleek clickable black pill anchored beside the target `(x, y)` coordinates (or centered below the top orb for keyboard shortcuts). Registers temporary one-shot global hotkeys **`Alt+Y`** (`Allow`) and **`Alt+N`** (`Deny`) **only while a confirmation is pending**, then unregisters them immediately afterward.
+
 ---
 
 ## Launchers & Files
@@ -53,6 +59,8 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | Path | Purpose |
 |---|---|
 | `app.py` | Main tray + popup coordinator |
+| `orb.py` | Top-center translucent pulsing orb, compact status pill, and `%USERPROFILE%\.freefall\ui.json` prefs |
+| `overlay.py` | Click-through `ink.draw` canvas, floating `say` captions, and target-anchored confirm tooltip |
 | `popup.py` | Floating borderless Tkinter UI (`WDA_EXCLUDEFROMCAPTURE`, `WS_EX_TRANSPARENT`, macros, history) |
 | `tray_icon.py` | Win32 `Shell_NotifyIcon` tray icon, menu, and global hotkeys |
 | `worker.py` | Persistent Freefall worker process (`whisper:turbo` kept hot in RAM) |

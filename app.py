@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import queue
 import sys
@@ -15,6 +16,8 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from env_utils import APP_DIR as ENV_APP_DIR, RUNS_DIR, acquire_single_instance  # noqa: E402
+from orb import FloatingOrb, load_ui_prefs, save_ui_prefs  # noqa: E402
+from overlay import ScreenOverlay, parse_confirm_target  # noqa: E402
 from popup import FloatingPopup  # noqa: E402
 from profiles import apply_profile, fetch_openrouter_balance, read_active_profile  # noqa: E402
 from ripple import ClickRippleOverlay  # noqa: E402
@@ -42,9 +45,23 @@ class FreefallTrayApp:
         self._start_listening = start_listening
         self._balance_text = "OpenRouter: checking..."
         self._active_profile = read_active_profile()
+        self._prefs = load_ui_prefs()
+        self._confirm_pending = False
 
         self.speaker = Speaker(enabled=True)
-        self.ripple = ClickRippleOverlay(self.root, enabled=True)
+        self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
+        self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
+        init_orb_pos = None
+        if "orb_x" in self._prefs and "orb_y" in self._prefs:
+            init_orb_pos = (int(self._prefs["orb_x"]), int(self._prefs["orb_y"]))
+        self.orb = FloatingOrb(
+            self.root,
+            on_expand=self.popup_toggle,
+            on_stop=self._on_cancel,
+            on_ptt=self._on_ptt_once,
+            on_move=self._on_orb_moved,
+            initial_pos=init_orb_pos,
+        )
         self.runner = FreefallRunner(self.runner_events)
         self.popup = FloatingPopup(
             self.root,
@@ -65,12 +82,32 @@ class FreefallTrayApp:
                 self.runner.mode,
                 self.speaker.enabled,
             ),
-            get_extra=lambda: (self._balance_text, self._active_profile, is_startup_enabled(), self.ripple.enabled),
+            get_extra=lambda: (
+                self._balance_text,
+                self._active_profile,
+                is_startup_enabled(),
+                self.ripple.enabled,
+                bool(self._prefs.get("compact_orb", True)),
+                self.overlay.enabled,
+            ),
         )
+        if self._prefs.get("compact_orb", True):
+            self.popup.hide()
+            self.orb.show()
+        self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
         self.tray.start()
         self._refresh_balance_async()
         self._refresh_ui()
         self.root.after(60, self._poll)
+
+    def popup_toggle(self) -> None:
+        self.popup.toggle()
+
+    def _on_orb_moved(self, x: int, y: int) -> None:
+        self._prefs["orb_x"] = int(x)
+        self._prefs["orb_y"] = int(y)
+        save_ui_prefs(self._prefs)
+        self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
 
     def _refresh_ui(self) -> None:
         self.popup.set_state(
@@ -79,6 +116,7 @@ class FreefallTrayApp:
             listening=self.runner.continuous_voice,
             mode=self.runner.mode,
         )
+        self.orb.set_state(self._state)
         self.tray.update(self._state)
 
     def _on_send_text(self, text: str) -> None:
@@ -112,7 +150,9 @@ class FreefallTrayApp:
         self.runner.start_live_realtime()
 
     def _on_cancel(self) -> None:
+        self._clear_confirm_ui()
         self.speaker.stop_speaking()
+        self.overlay.clear_ink()
         self.runner.cancel_current_task()
         self._detail = "Aborted"
         self._refresh_ui()
@@ -135,7 +175,15 @@ class FreefallTrayApp:
         if self.runner.continuous_voice:
             self.runner.start_voice_loop()
 
+    def _clear_confirm_ui(self) -> None:
+        if self._confirm_pending:
+            self._confirm_pending = False
+            self.tray.set_confirm_hotkeys(False)
+        self.overlay.hide_confirm()
+        self.popup.hide_confirmation()
+
     def _on_confirm(self, approve: bool) -> None:
+        self._clear_confirm_ui()
         self.runner.send_confirmation(approve)
 
     def _refresh_balance_async(self, notify_popup: bool = False) -> None:
@@ -168,8 +216,32 @@ class FreefallTrayApp:
             self._detail = f"Startup toggle failed: {exc}"
         self._refresh_ui()
 
+    def _toggle_orb(self) -> None:
+        compact = not bool(self._prefs.get("compact_orb", True))
+        self._prefs["compact_orb"] = compact
+        save_ui_prefs(self._prefs)
+        if compact:
+            self.orb.show()
+            self.popup.hide()
+            self._detail = "Compact orb mode: ON"
+        else:
+            self.orb.hide()
+            self.popup.show(focus_input=False)
+            self._detail = "Compact orb mode: OFF"
+        self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+        self._refresh_ui()
+
+    def _toggle_draw(self) -> None:
+        on = self.overlay.toggle_enabled()
+        self._prefs["show_drawings"] = on
+        save_ui_prefs(self._prefs)
+        self._detail = "Screen drawings: ON" if on else "Screen drawings: OFF"
+        self._refresh_ui()
+
     def _toggle_ripple(self) -> None:
         on = self.ripple.toggle()
+        self._prefs["show_ripple"] = on
+        save_ui_prefs(self._prefs)
         self._detail = "Click ripple: ON" if on else "Click ripple: OFF"
         self._refresh_ui()
 
@@ -183,6 +255,9 @@ class FreefallTrayApp:
         os.startfile(str(RUNS_DIR))
 
     def _quit(self) -> None:
+        self._clear_confirm_ui()
+        self.orb.close()
+        self.overlay.close()
         self.speaker.close()
         self.runner.shutdown()
         self.tray.stop()
@@ -211,8 +286,15 @@ class FreefallTrayApp:
                 self._refresh_balance_async(notify_popup=True)
             elif action == "toggle_startup":
                 self._toggle_startup()
+            elif action == "toggle_orb":
+                self._toggle_orb()
+            elif action == "toggle_draw":
+                self._toggle_draw()
             elif action == "toggle_ripple":
                 self._toggle_ripple()
+            elif action == "confirm_hotkey":
+                if self._confirm_pending:
+                    self._on_confirm(arg == "allow")
             elif action == "open_log":
                 self._open_worker_log()
             elif action == "open_runs":
@@ -229,6 +311,8 @@ class FreefallTrayApp:
                     self._start_listening = False
                     self._on_toggle_mic()
             elif ev.kind == "state":
+                if self._confirm_pending and ev.text != "confirm":
+                    self._clear_confirm_ui()
                 self._state = ev.text
                 if ev.extra:
                     self._detail = ev.extra
@@ -240,7 +324,16 @@ class FreefallTrayApp:
                 self.popup.add_history(f'Heard: "{ev.text}"')
             elif ev.kind == "say":
                 self._detail = ev.text
+                self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+                self.overlay.show_caption(ev.text)
                 self.speaker.say(ev.text)
+            elif ev.kind == "ink":
+                try:
+                    payload = json.loads(ev.text)
+                    if isinstance(payload, dict):
+                        self.overlay.draw(payload)
+                except Exception:
+                    pass
             elif ev.kind == "detail":
                 self._detail = ev.text
                 if ev.text.startswith("Live act: "):
@@ -248,15 +341,25 @@ class FreefallTrayApp:
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
             elif ev.kind == "confirm":
                 self._state = "confirm"
-                self._detail = "Waiting for your confirmation"
+                self._detail = "Waiting for your confirmation (Alt+Y / Alt+N)"
+                self._confirm_pending = True
+                self.tray.set_confirm_hotkeys(True)
+                self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+                target_xy = parse_confirm_target(ev.extra, ev.text)
+                self.overlay.show_confirm(ev.text, target_xy, self._on_confirm)
                 self.popup.add_history(ev.text)
-                self.popup.show_confirmation(ev.text)
+                if not self._prefs.get("compact_orb", True):
+                    self.popup.show_confirmation(ev.text, pop_open=True)
+                else:
+                    self.popup.show_confirmation(ev.text, pop_open=False)
                 self.speaker.say("Confirmation needed.")
             elif ev.kind == "finished":
+                self._clear_confirm_ui()
                 self._state = "listening" if self.runner.continuous_voice else "idle"
                 self._detail = f"Done: {ev.text}"
                 self.popup.add_history(f"✓ {ev.text}")
             elif ev.kind == "error":
+                self._clear_confirm_ui()
                 self._state = "error"
                 self._detail = ev.text
                 self.popup.add_history(f"✗ {ev.text}")

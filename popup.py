@@ -569,8 +569,14 @@ class FloatingPopup:
         self._repack_height()
         self.set_click_through(state in ("thinking", "acting") and self._visible)
 
-    def show_confirmation(self, prompt_text: str) -> None:
+    def show_confirmation(self, prompt_text: str, *, pop_open: bool = True) -> None:
         self.confirm_lbl.config(text=prompt_text)
         self.confirm_frame.pack(fill="x", pady=(0, 8), before=self.input_row)
-        self.show(focus_input=False)
+        if pop_open or self._visible:
+            self.show(focus_input=False)
         self._repack_height()
+
+    def hide_confirmation(self) -> None:
+        if self.confirm_frame.winfo_manager():
+            self.confirm_frame.pack_forget()
+            self._repack_height()

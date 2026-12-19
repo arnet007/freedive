@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import json
 import queue
 import sys
 import threading
@@ -241,6 +242,14 @@ class WindowsLiveSession(Session):
                 self._emit_cb("state", "acting", "Live acting...")
             elif lbl == "Listening":
                 self._emit_cb("state", "listening", "Live listening...")
+        elif kind == "ink.draw":
+            payload = {
+                "shape": data.get("shape"),
+                "params": data.get("params") or {},
+                "color": data.get("color"),
+                "ttl_ms": data.get("ttl_ms"),
+            }
+            self._emit_cb("ink", json.dumps(payload, ensure_ascii=False), "")
         elif kind == "live.barge":
             self._player.clear()
 
@@ -250,7 +259,14 @@ class WindowsLiveSession(Session):
 
     async def request(self, key, kind, timeout, **data):
         if kind == "confirm.request":
-            fut = self._confirm_cb(f"[confirm] {data.get('summary', 'Allow action?')}")
+            summary = f"[confirm] {data.get('summary', 'Allow action?')}"
+            extra = ""
+            if "x" in data and "y" in data:
+                try:
+                    extra = json.dumps({"x": int(round(float(data["x"]))), "y": int(round(float(data["y"])))})
+                except Exception:
+                    extra = ""
+            fut = self._confirm_cb(summary, extra)
             try:
                 return await asyncio.wait_for(fut, timeout=timeout)
             except asyncio.TimeoutError:

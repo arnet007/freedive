@@ -160,11 +160,11 @@ class PersistentWorker:
         self.live_stop_event = stop_ev
         loop = asyncio.get_running_loop()
 
-        def ask_live_confirm(summary: str) -> asyncio.Future[bool]:
+        def ask_live_confirm(summary: str, extra: str = "") -> asyncio.Future[bool]:
             fut: asyncio.Future[bool] = loop.create_future()
             self.confirm_future = fut
             self.waiting_confirm = True
-            emit("confirm", summary)
+            emit("confirm", summary, extra)
             return fut
 
         try:
@@ -288,7 +288,14 @@ class PersistentWorker:
             fut: asyncio.Future[bool] = loop.create_future()
             self.confirm_future = fut
             self.waiting_confirm = True
-            emit("confirm", f"[confirm] {describe_command(cmd)} ({verdict.reason}). Allow?")
+            args = getattr(cmd, "args", None) or {}
+            extra = ""
+            if isinstance(args, dict):
+                if "x" in args and "y" in args:
+                    extra = json.dumps({"x": args["x"], "y": args["y"]})
+                elif "x1" in args and "y1" in args:
+                    extra = json.dumps({"x": args["x1"], "y": args["y1"]})
+            emit("confirm", f"[confirm] {describe_command(cmd)} ({verdict.reason}). Allow?", extra)
             try:
                 return await asyncio.wait_for(fut, timeout=60.0)
             except asyncio.TimeoutError:
