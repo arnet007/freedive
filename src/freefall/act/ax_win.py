@@ -8,6 +8,7 @@ with `act/ax.py`, using pure ctypes COM vtable calls to `UIAutomationCore.dll`
 from __future__ import annotations
 
 import ctypes
+import sys
 import uuid
 from ctypes import wintypes
 
@@ -60,6 +61,25 @@ _CONTROL_TYPES = {
     50036: "Table",
     50037: "TitleBar",
     50038: "Separator",
+}
+
+_AX_ROLES = {
+    "Button": "AXButton",
+    "CheckBox": "AXCheckBox",
+    "ComboBox": "AXComboBox",
+    "TextField": "AXTextField",
+    "SecureTextField": "AXSecureTextField",
+    "Link": "AXLink",
+    "Image": "AXImage",
+    "ListItem": "AXRow",
+    "MenuItem": "AXMenuItem",
+    "RadioButton": "AXRadioButton",
+    "StaticText": "AXStaticText",
+    "TabItem": "AXTab",
+    "TreeItem": "AXRow",
+    "DataItem": "AXCell",
+    "SplitButton": "AXMenuButton",
+    "MenuBar": "AXMenuBarItem",
 }
 
 
@@ -178,6 +198,88 @@ def element_chain(gx: float, gy: float, depth: int = 4) -> list[AXElement]:
                 if desc.role == "Window":
                     break
         return chain
+    except Exception:
+        return []
+    finally:
+        for e in elems:
+            _release(e)
+        _release(walker)
+        _release(uia)
+        if should_uninit:
+            ole32.CoUninitialize()
+
+
+def foreground_elements(max_elements: int = 80, max_depth: int = 6) -> list[dict]:
+    """Return actionable UI Automation elements of the foreground window in screen px.
+
+    Password fields (`CurrentIsPassword`) never expose their title or value.
+    Returns [] off Windows or when UIA cannot be queried.
+    """
+    if sys.platform != "win32":
+        return []
+    ensure_dpi_aware()
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    if not hwnd:
+        return []
+    ole32 = ctypes.windll.ole32
+    hr_init = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+    should_uninit = hr_init in (0, 1)
+    uia = ctypes.c_void_p()
+    walker = ctypes.c_void_p()
+    elems: list[ctypes.c_void_p] = []
+    results: list[dict] = []
+    try:
+        clsid = (ctypes.c_ubyte * 16).from_buffer_copy(_CLSID_CUIAutomation)
+        iid = (ctypes.c_ubyte * 16).from_buffer_copy(_IID_IUIAutomation)
+        if ole32.CoCreateInstance(clsid, None, _CLSCTX_INPROC_SERVER, iid, ctypes.byref(uia)) != 0 or not uia.value:
+            return []
+
+        root = ctypes.c_void_p()
+        el_from_hwnd = _vcall(uia, 6, ctypes.HRESULT, wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))
+        if el_from_hwnd(uia, hwnd, ctypes.byref(root)) != 0 or not root.value:
+            return []
+        elems.append(root)
+
+        get_walker = _vcall(uia, 14, ctypes.HRESULT, ctypes.POINTER(ctypes.c_void_p))
+        if get_walker(uia, ctypes.byref(walker)) != 0 or not walker.value:
+            return []
+
+        first_child_fn = _vcall(walker, 4, ctypes.HRESULT, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        next_sibling_fn = _vcall(walker, 6, ctypes.HRESULT, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+
+        stack: list[tuple[ctypes.c_void_p, int]] = [(root, 0)]
+        visited = 0
+        while stack and len(results) < max_elements and visited < max_elements * 6:
+            cur, depth = stack.pop(0)
+            visited += 1
+            desc = _describe_element(cur)
+            ax_role = _AX_ROLES.get(desc.role)
+            if ax_role and desc.w > 0 and desc.h > 0 and (desc.title or ax_role == "AXTextField"):
+                results.append(
+                    {
+                        "role": ax_role,
+                        "title": "" if desc.role == "SecureTextField" else desc.title[:120],
+                        "x": int(round(desc.x)),
+                        "y": int(round(desc.y)),
+                        "w": int(round(desc.w)),
+                        "h": int(round(desc.h)),
+                    }
+                )
+            if depth >= max_depth:
+                continue
+            child = ctypes.c_void_p()
+            if first_child_fn(walker, cur, ctypes.byref(child)) != 0 or not child.value:
+                continue
+            sibling_count = 0
+            while child.value and sibling_count < 40 and len(elems) < max_elements * 6:
+                elems.append(child)
+                stack.append((child, depth + 1))
+                nxt = ctypes.c_void_p()
+                if next_sibling_fn(walker, child, ctypes.byref(nxt)) != 0 or not nxt.value:
+                    break
+                child = nxt
+                sibling_count += 1
+        return results
     except Exception:
         return []
     finally:
