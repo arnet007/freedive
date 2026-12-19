@@ -6,6 +6,7 @@ import ctypes
 import os
 import queue
 import sys
+import threading
 import tkinter as tk
 from pathlib import Path
 
@@ -15,6 +16,7 @@ if str(APP_DIR) not in sys.path:
 
 from env_utils import RUNS_DIR, acquire_single_instance  # noqa: E402
 from popup import FloatingPopup  # noqa: E402
+from profiles import apply_profile, fetch_openrouter_balance, read_active_profile  # noqa: E402
 from runner import FreefallRunner, RunMode, RunnerEvent  # noqa: E402
 from tray_icon import Win32TrayIcon  # noqa: E402
 from tts import Speaker  # noqa: E402
@@ -36,6 +38,8 @@ class FreefallTrayApp:
         self._state = "idle"
         self._detail = "Loading whisper:turbo... (PTT: Ctrl+Alt+P • Mic: Ctrl+Alt+M)"
         self._start_listening = start_listening
+        self._balance_text = "OpenRouter: checking..."
+        self._active_profile = read_active_profile()
 
         self.speaker = Speaker(enabled=True)
         self.runner = FreefallRunner(self.runner_events)
@@ -56,8 +60,10 @@ class FreefallTrayApp:
                 self.runner.mode,
                 self.speaker.enabled,
             ),
+            get_extra=lambda: (self._balance_text, self._active_profile),
         )
         self.tray.start()
+        self._refresh_balance_async()
         self._refresh_ui()
         self.root.after(60, self._poll)
 
@@ -127,6 +133,27 @@ class FreefallTrayApp:
     def _on_confirm(self, approve: bool) -> None:
         self.runner.send_confirmation(approve)
 
+    def _refresh_balance_async(self, notify_popup: bool = False) -> None:
+        self._balance_text = "OpenRouter: checking..."
+
+        def _job() -> None:
+            text = fetch_openrouter_balance()
+            self._balance_text = text
+            if notify_popup:
+                self.runner_events.put(RunnerEvent("detail", text))
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    def _set_profile(self, profile: str) -> None:
+        try:
+            _, _, note = apply_profile(profile)
+            self._active_profile = profile
+            self._detail = note
+        except Exception as exc:
+            self._state = "error"
+            self._detail = f"Profile switch failed: {exc}"
+        self._refresh_ui()
+
     def _open_runs_folder(self) -> None:
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
         os.startfile(str(RUNS_DIR))
@@ -154,6 +181,10 @@ class FreefallTrayApp:
                 self._on_toggle_tts()
             elif action == "set_mode" and arg in MODES:
                 self._set_mode(arg)  # type: ignore[arg-type]
+            elif action == "set_profile" and arg in ("cloud_accurate", "cloud_fast", "local"):
+                self._set_profile(arg)
+            elif action == "refresh_balance":
+                self._refresh_balance_async(notify_popup=True)
             elif action == "open_runs":
                 self._open_runs_folder()
             elif action == "quit":

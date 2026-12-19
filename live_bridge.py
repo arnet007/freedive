@@ -13,9 +13,10 @@ from typing import Callable
 
 import sounddevice as sd
 
-from freefall.act.ax_win import element_chain as win_ax_chain
+from freefall.act.ax_win import element_chain as win_ax_chain, foreground_elements as win_fg_elements
 from freefall.act.backend import make_input_backend
 from freefall.act.interrupt import UserInputMonitor
+from freefall.act.mapping import Mapping
 from freefall.capture.backends import make_backend
 from freefall.capture.capturer import Capturer
 from freefall.capture.displays import cursor_position, pick_display
@@ -110,6 +111,7 @@ class WindowsLiveSession(Session):
         self.consent = True
         self.owner = True
         self.platform = "windows"
+        self.capabilities = {"ax.query"} if sys.platform == "win32" else set()
         self.confirmations = mode != "drive_noconfirm"
         self._emit_cb = emit_cb
         self._confirm_cb = confirm_cb
@@ -126,6 +128,38 @@ class WindowsLiveSession(Session):
         if txt:
             self._user_transcript_buf = ""
             self._emit_cb("heard", txt, "")
+
+    async def ax_query(self):
+        """Return foreground Windows UI Automation elements mapped into screenshot px."""
+        if sys.platform != "win32":
+            return None
+        frame = self.ring.newest()
+        if frame is None:
+            return None
+        raw = await asyncio.to_thread(win_fg_elements)
+        if not raw:
+            return None
+        m = Mapping.for_frame(frame)
+        mapped: list[dict] = []
+        for item in raw:
+            x1, y1 = m.to_shot(item["x"], item["y"])
+            x2, y2 = m.to_shot(item["x"] + item["w"], item["y"] + item["h"])
+            w, h = int(round(x2 - x1)), int(round(y2 - y1))
+            if w <= 0 or h <= 0:
+                continue
+            if x2 < 0 or y2 < 0 or x1 >= frame.width or y1 >= frame.height:
+                continue
+            mapped.append(
+                {
+                    "role": item["role"],
+                    "title": item["title"],
+                    "x": int(round(x1)),
+                    "y": int(round(y1)),
+                    "w": w,
+                    "h": h,
+                }
+            )
+        return mapped or None
 
     async def live_act(self, lines):
         if lines:
