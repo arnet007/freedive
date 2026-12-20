@@ -200,12 +200,14 @@ def python_supported() -> bool:
 def runtime_available() -> bool:
     """Whether the `local-stt` extra is installed. pip and uv write INSTALLER
     after a package's files, so an interrupted install does not count."""
-    try:
-        return all(
-            importlib.metadata.distribution(d).read_text("INSTALLER") for d in ("onnx-asr", "onnxruntime", "numpy")
-        )
-    except importlib.metadata.PackageNotFoundError:
-        return False
+    def _has(dist: str) -> bool:
+        try:
+            return bool(importlib.metadata.distribution(dist).read_text("INSTALLER"))
+        except importlib.metadata.PackageNotFoundError:
+            return False
+
+    has_ort = any(_has(name) for name in ("onnxruntime", "onnxruntime-gpu", "onnxruntime-directml"))
+    return has_ort and _has("onnx-asr") and _has("numpy")
 
 
 def problem(spec: str) -> str | None:
