@@ -54,12 +54,14 @@ class Speaker:
         engine: str = "kokoro",  # kokoro (CUDA GPU) | sapi (native fallback)
         voice: str = DEFAULT_KOKORO_VOICE,
         speed: float = 1.08,
+        log_fn=None,
     ) -> None:
         self.enabled = enabled
         self.engine_pref = engine if engine in ("sapi", "kokoro", "auto") else "kokoro"
         self.voice = voice
         self.speed = speed
         self.active_engine = "sapi"
+        self._log_fn = log_fn or (lambda _tag, _msg: None)
         self._last_text = ""
         self._last_at = 0.0
         self._stop_event = threading.Event()
@@ -137,11 +139,14 @@ class Speaker:
                 k = Kokoro(str(KOKORO_MODEL_PATH), str(KOKORO_VOICES_PATH))
             # Pre-warm CUDA kernels so the very first spoken reply is fast (~338 ms)
             try:
+                t0 = time.monotonic()
                 k.create("Hi.", voice=self.voice, speed=self.speed)
-            except Exception:
-                pass
+                self._log_fn("tts", f"Kokoro ready ({'CUDA' if 'CUDAExecutionProvider' in avail and KOKORO_GPU_MODEL_PATH.exists() else 'CPU'}, warmup={(time.monotonic()-t0)*1000:.0f}ms)")
+            except Exception as exc:
+                self._log_fn("tts", f"Kokoro warmup failed: {exc}")
             return k
-        except Exception:
+        except Exception as exc:
+            self._log_fn("tts", f"Kokoro init failed (falling back to SAPI): {exc}")
             return None
 
     def _speak_kokoro(self, kokoro, text: str) -> bool:
@@ -149,13 +154,17 @@ class Speaker:
             import sounddevice as sd
 
             self._stop_event.clear()
+            t0 = time.monotonic()
             samples, sr = kokoro.create(text, voice=self.voice, speed=self.speed)
+            dt = (time.monotonic() - t0) * 1000
+            self._log_fn("tts", f"kokoro synth={dt:.0f}ms audio={len(samples)/sr:.2f}s")
             if self._stop_event.is_set() or not self.enabled:
                 return True
             sd.stop()
             sd.play(samples, samplerate=sr, blocking=False)
             return True
-        except Exception:
+        except Exception as exc:
+            self._log_fn("tts", f"kokoro speak failed (falling back to SAPI): {exc}")
             return False
 
     def _run(self) -> None:

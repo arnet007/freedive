@@ -8,6 +8,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 
@@ -30,6 +31,24 @@ from tray_icon import Win32TrayIcon  # noqa: E402
 from tts import Speaker, kokoro_available  # noqa: E402
 
 MODES: tuple[RunMode, ...] = ("live_noconfirm", "live_confirm", "dry_run")
+_LOG_LOCK = threading.Lock()
+_APP_LOG = ENV_APP_DIR / "app.log"
+
+
+def _log_app(tag: str, message: str) -> None:
+    """Append timestamped app/router/TTS/UI events to app.log (auto-trimmed >1 MB)."""
+    try:
+        clean = " ".join(str(message or "").splitlines()).strip()
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        line = f"[{ts}] [{tag}] {clean}\n"
+        with _LOG_LOCK:
+            if _APP_LOG.exists() and _APP_LOG.stat().st_size > 1_048_576:
+                tail = _APP_LOG.read_bytes()[-524_288:]
+                _APP_LOG.write_bytes(tail)
+            with open(_APP_LOG, "a", encoding="utf-8") as fh:
+                fh.write(line)
+    except Exception:
+        pass
 
 
 class FreefallTrayApp:
@@ -64,7 +83,8 @@ class FreefallTrayApp:
         )
 
         tts_engine = str(self._prefs.get("tts_engine", "kokoro"))
-        self.speaker = Speaker(enabled=True, engine=tts_engine)
+        self.speaker = Speaker(enabled=True, engine=tts_engine, log_fn=_log_app)
+        _log_app("start", f"Freedive started (router={self.router.enabled}, tts={tts_engine}, compact_orb={self._prefs.get('compact_orb', True)})")
         self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
         self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
         init_orb_pos = None
@@ -161,20 +181,27 @@ class FreefallTrayApp:
         gen = self._route_gen
         self._state = "thinking"
         self._detail = f"Routing: {text}"
+        _log_app("send", text)
         self._refresh_ui()
 
         def _route_job() -> None:
+            t0 = time.monotonic()
             try:
                 res = self.router.try_handle(text)
             except Exception as exc:
+                _log_app("error", f"Router error on {text!r}: {exc}")
                 if gen == self._route_gen:
                     self.runner_events.put(RunnerEvent("error", f"Router error: {exc}"))
                 return
+            dt = (time.monotonic() - t0) * 1000
             if gen != self._route_gen:
+                _log_app("route", f"stale reply dropped ({dt:.0f}ms): {text}")
                 return
             if res.handled:
+                _log_app("route", f"[{res.source}] ({dt:.0f}ms) {res.reply}")
                 self.runner_events.put(RunnerEvent("local_reply", res.reply, res.source))
             else:
+                _log_app("route", f"[dispatch_gui] ({dt:.0f}ms) {text}")
                 prompt = res.rewritten_prompt or text
                 self.runner_events.put(RunnerEvent("dispatch_gui", prompt, text))
 
@@ -358,6 +385,11 @@ class FreefallTrayApp:
         self._detail = f"Cleared {removed} always-allow rule(s)"
         self._refresh_ui()
 
+    def _open_app_log(self) -> None:
+        if not _APP_LOG.exists():
+            _log_app("info", "App log created")
+        os.startfile(str(_APP_LOG))
+
     def _open_worker_log(self) -> None:
         log_path = ENV_APP_DIR / "worker.log"
         if log_path.exists():
@@ -426,6 +458,8 @@ class FreefallTrayApp:
                         self._on_confirm(arg == "allow")
             elif action == "open_log":
                 self._open_worker_log()
+            elif action == "open_app_log":
+                self._open_app_log()
             elif action == "open_runs":
                 self._open_runs_folder()
             elif action == "quit":
@@ -451,8 +485,10 @@ class FreefallTrayApp:
             elif ev.kind == "heard":
                 self._detail = f'Heard: "{ev.text}"'
                 self.popup.add_history(f'Heard: "{ev.text}"')
+                _log_app("heard", ev.text)
             elif ev.kind == "say":
                 self._detail = ev.text
+                _log_app("say", f"({self.speaker.active_engine}) {ev.text}")
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
                 self.overlay.show_caption(ev.text)
                 self.speaker.say(ev.text)
@@ -483,9 +519,11 @@ class FreefallTrayApp:
             elif ev.kind == "confirm":
                 auto_ok, pat = self.memory.is_auto_allowed(ev.text)
                 if auto_ok:
+                    _log_app("confirm", f"auto-allowed: {pat}")
                     self.popup.add_history(f"✓ Auto-allowed: {pat}")
                     self.runner.send_confirmation(True)
                     continue
+                _log_app("confirm", ev.text)
                 self._state = "confirm"
                 self._detail = "Waiting for confirmation (Alt+Y / Alt+A / Alt+N)"
                 self._confirm_pending = True
@@ -504,11 +542,13 @@ class FreefallTrayApp:
                 self._clear_confirm_ui()
                 self._state = "listening" if self.runner.continuous_voice else "idle"
                 self._detail = f"Done: {ev.text}"
+                _log_app("finished", ev.text)
                 self.popup.add_history(f"✓ {ev.text}")
             elif ev.kind == "error":
                 self._clear_confirm_ui()
                 self._state = "error"
                 self._detail = ev.text
+                _log_app("error", ev.text)
                 self.popup.add_history(f"✗ {ev.text}")
             self._refresh_ui()
 

@@ -48,6 +48,7 @@ ID_OPEN_SKILLS = 1025
 ID_EDIT_MCP = 1026
 ID_CLEAR_APPROVALS = 1027
 ID_ASSISTANT_INFO = 1028
+ID_OPEN_APP_LOG = 1029
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -284,6 +285,7 @@ class Win32TrayIcon:
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_BALANCE_INFO, balance_text)
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_REFRESH_BALANCE, "Refresh OpenRouter Balance")
+        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_APP_LOG, "Open App Log (Router + TTS)")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_LOG, "Open Worker Log")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_RUNS, "Open Runs Folder")
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
@@ -349,6 +351,8 @@ class Win32TrayIcon:
             self.actions.put(("edit_mcp", ""))
         elif cmd == ID_CLEAR_APPROVALS:
             self.actions.put(("clear_approvals", ""))
+        elif cmd == ID_OPEN_APP_LOG:
+            self.actions.put(("open_app_log", ""))
         elif cmd == ID_OPEN_LOG:
             self.actions.put(("open_log", ""))
         elif cmd == ID_OPEN_RUNS:
