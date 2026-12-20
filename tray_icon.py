@@ -49,6 +49,7 @@ ID_EDIT_MCP = 1026
 ID_CLEAR_APPROVALS = 1027
 ID_ASSISTANT_INFO = 1028
 ID_OPEN_APP_LOG = 1029
+ID_RUN_LEARNING = 1030
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -268,6 +269,7 @@ class Win32TrayIcon:
         win32gui.AppendMenu(assistant_menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_ASSISTANT_INFO, assistant_summary)
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RELOAD_SKILLS_MCP, "Reload Skills & MCP")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RUN_LEARNING, "Run Learning & Open Report")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_OPEN_SKILLS, "Open Skills Folder")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_EDIT_MCP, "Edit MCP Servers JSON")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_CLEAR_APPROVALS, "Clear Always-Allow Rules")
@@ -345,6 +347,8 @@ class Win32TrayIcon:
             self.actions.put(("toggle_kokoro", ""))
         elif cmd == ID_RELOAD_SKILLS_MCP:
             self.actions.put(("reload_skills_mcp", ""))
+        elif cmd == ID_RUN_LEARNING:
+            self.actions.put(("run_learning", ""))
         elif cmd == ID_OPEN_SKILLS:
             self.actions.put(("open_skills", ""))
         elif cmd == ID_EDIT_MCP:

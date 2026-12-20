@@ -371,6 +371,24 @@ class FreefallTrayApp:
             self._detail = "TTS: Windows SAPI"
         self._refresh_ui()
 
+    def _run_learning_async(self) -> None:
+        def _job() -> None:
+            try:
+                from learning import format_spoken_summary, report_path, run_learning_cycle
+
+                state = run_learning_cycle(skills_dir=self.skills.directory)
+                summary = format_spoken_summary(state)
+                _log_app("learning", summary)
+                self.runner_events.put(RunnerEvent("local_reply", summary, "learning"))
+                rp = report_path()
+                if rp.exists():
+                    os.startfile(str(rp))
+            except Exception as exc:
+                _log_app("error", f"Learning cycle failed: {exc}")
+                self.runner_events.put(RunnerEvent("error", f"Learning failed: {exc}"))
+
+        threading.Thread(target=_job, daemon=True).start()
+
     def _open_skills_folder(self) -> None:
         d = skills_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -445,6 +463,8 @@ class FreefallTrayApp:
                 self._toggle_kokoro()
             elif action == "reload_skills_mcp":
                 self._reload_skills_mcp_async(notify=True)
+            elif action == "run_learning":
+                self._run_learning_async()
             elif action == "open_skills":
                 self._open_skills_folder()
             elif action == "edit_mcp":

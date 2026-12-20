@@ -63,6 +63,9 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * Auto-seeds `freedive-core` in `%USERPROFILE%\.freefall\mcp_servers.json` with 8 zero-API-key tools: `fs_list`, `fs_read`, `fs_search`, `web_search` (DuckDuckGo), `git_status`, `git_log`, `github_repo_info`, and `system_status`.
   * `SmartRouter` automatically exposes **all** connected MCP tools (including any external server you add, such as OpenJarvis or `@modelcontextprotocol/server-filesystem`) to OpenRouter tool calling (`google/gemini-3.5-flash-lite`), so you can ask in plain English (*"what files are in my Downloads?"*, *"how many stars does walidboulanouar/freefall have?"*, *"search the web for ..."*) without typing `mcp <server> <tool> {json}`.
   * Explicit `mcp <server> <tool> {json}` still works, and `npx` auto-resolves to `npx.cmd` on Windows. Reload live from tray → **Assistant → Reload Skills & MCP**.
+* **Learning / trace optimization** ([`learning/`](learning/)):
+  * Mines `%USERPROFILE%\freefall-cli\runs\*.jsonl` and `app.log` to track tokens, estimated USD cost, latency, and estimated energy (Wh / J) per task, flag premature `step_done` / misrouted queries / high mouse-interrupt runs, tune router timeouts (`%USERPROFILE%\.freefall\learning_state.json`), and propose new Markdown skills (`%USERPROFILE%\.freefall\learning_report.md`).
+  * Run from tray → **Assistant → Run Learning & Open Report**, ask *"learning report"* / *"cost and energy stats"*, promote any suggestion with *"promote skill `<name>`"*, or run `python -m learning`.
 
 ---
 
@@ -81,7 +84,8 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `mcp_builtin.py` | Built-in zero-key MCP server (filesystem, web search, git/GitHub, system status) |
+| `mcp_builtin.py` | Built-in zero-key MCP server (filesystem, web search, git/GitHub, system status, `set_wallpaper`) |
+| `learning/` | Trace miner, cost/latency/energy estimator, routing tuner, and skill suggester (`python -m learning`) |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
 | `ripple.py` | Capture-excluded, click-through pointer ripple overlay |

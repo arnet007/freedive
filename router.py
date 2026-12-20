@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from env_utils import load_windows_env
+from learning import format_spoken_summary, load_learning_state, promote_suggested_skill, run_learning_cycle
 from memory_store import MemoryStore
 from skills_mcp import MCPManager, SkillRegistry
 
@@ -71,6 +72,12 @@ _RE_CALC = re.compile(
 )
 _RE_READ_FILE = re.compile(r"^(?:read|summari[sz]e)\s+(?:file\s+)?[\"']?([A-Za-z]:\\[^\"']+|~[\\/][^\"']+)[\"']?$", re.I)
 _RE_MCP_CALL = re.compile(r"^mcp\s+([a-zA-Z0-9_-]+)\s+([a-zA-Z0-9_.-]+)(?:\s+(\{.*\}))?$", re.I)
+_RE_LEARNING = re.compile(
+    r"\b(?:learning\s+report|run\s+learning|optimi[sz]e\s+from\s+logs|trace\s+optimi[sz]ation|"
+    r"cost\s+and\s+energy|energy\s+stats|usage\s+stats|suggest\s+(?:new\s+)?skills)\b",
+    re.I,
+)
+_RE_PROMOTE_SKILL = re.compile(r"^(?:promote|save|accept|install)\s+skill\s+([a-zA-Z0-9_-]+)$", re.I)
 
 _BIN_OPS: dict[type[ast.operator], Any] = {
     ast.Add: operator.add,
@@ -229,7 +236,9 @@ def _ask_openrouter_with_mcp(
         body["tools"] = tools
         body["tool_choice"] = "auto"
 
-    r = httpx.post(_OPENROUTER_URL, headers=headers, json=body, timeout=12.0)
+    tuned = (load_learning_state().get("tuning") or {})
+    timeout_s = float(max(10, min(20, int(tuned.get("router_timeout_s") or 12))))
+    r = httpx.post(_OPENROUTER_URL, headers=headers, json=body, timeout=timeout_s)
     r.raise_for_status()
     msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
     tool_calls = msg.get("tool_calls") or []
@@ -382,6 +391,20 @@ class SmartRouter:
         mem_reply = self.memory.handle_memory_command(clean)
         if mem_reply is not None:
             return RouteResult(handled=True, source="memory", reply=mem_reply)
+
+        # 1b. Learning / trace optimization commands
+        if m := _RE_PROMOTE_SKILL.match(clean):
+            want = m.group(1).strip().lower()
+            st = load_learning_state()
+            for item in st.get("suggested_skills") or []:
+                if str(item.get("name", "")).lower() == want:
+                    path = promote_suggested_skill(item, self.skills.directory)
+                    self.skills.reload()
+                    return RouteResult(handled=True, source="learning", reply=f"Saved new skill '{want}' to {path.name}.")
+            return RouteResult(handled=True, source="learning", reply=f"No suggested skill named '{want}'. Run learning report first.")
+        if _RE_LEARNING.search(clean) and not re.search(r"\b(chrome|browser|click|wallpaper)\b", clean, re.I):
+            st = run_learning_cycle(skills_dir=self.skills.directory)
+            return RouteResult(handled=True, source="learning", reply=format_spoken_summary(st))
 
         if not self.enabled:
             return RouteResult(handled=False, rewritten_prompt=self.enrich_gui_prompt(clean))
