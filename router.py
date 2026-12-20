@@ -50,7 +50,12 @@ _RE_DATE = re.compile(
     r"today(?:'s)?\s+date|current\s+date|tell\s+me\s+the\s+date)\b|^\s*(?:the\s+)?date\s*\??\s*$",
     re.I,
 )
-_RE_WEATHER = re.compile(r"\bweather(?:\s+(?:in|for|at)\s+([a-zA-Z0-9 ,.-]{2,40}))?\b", re.I)
+_RE_WEATHER = re.compile(
+    r"\b(?:weather|temperature|temp|forecast|how\s+hot|how\s+cold|raining)"
+    r"(?:\s+(?:in|for|at)\s+([a-zA-Z0-9 ,.-]{2,40}))?\b",
+    re.I,
+)
+_WEATHER_STOP = frozenset({"now", "today", "outside", "here", "right now", "currently", "my area"})
 _RE_STATUS = re.compile(
     r"\b(?:system\s+status|pc\s+status|cpu\s+usage|ram\s+usage|memory\s+usage|"
     r"battery(?:\s+(?:status|percentage|level))?|disk\s+space|free\s+space|how\s+much\s+ram)\b",
@@ -138,7 +143,10 @@ def get_system_status() -> str:
 
 
 def _fetch_weather(city: str = "") -> str:
-    target = city.strip().replace(" ", "+")
+    cleaned = re.sub(r"[?.!,]+$", "", (city or "").strip())
+    if cleaned.lower() in _WEATHER_STOP:
+        cleaned = ""
+    target = cleaned.replace(" ", "+")
     url = f"https://wttr.in/{target}?format=3" if target else "https://wttr.in/?format=3"
     try:
         r = httpx.get(url, timeout=5.0, headers={"User-Agent": "curl/8.0"})
@@ -180,7 +188,7 @@ def _ask_ollama(prompt: str, memory_ctx: str = "", model: str | None = None) -> 
             {"role": "user", "content": prompt},
         ],
     }
-    r = httpx.post(f"{_OLLAMA_URL}/api/chat", json=payload, timeout=35.0)
+    r = httpx.post(f"{_OLLAMA_URL}/api/chat", json=payload, timeout=12.0)
     r.raise_for_status()
     reply = (r.json().get("message") or {}).get("content", "").strip()
     # Strip <think>...</think> blocks emitted by reasoning models like deepseek-r1

@@ -51,6 +51,7 @@ class FreefallTrayApp:
         self._prefs = load_ui_prefs()
         self._confirm_pending = False
         self._pending_confirm_text = ""
+        self._route_gen = 0
 
         self.memory = MemoryStore()
         self.skills = SkillRegistry()
@@ -156,12 +157,21 @@ class FreefallTrayApp:
         self.tray.update(self._state)
 
     def _on_send_text(self, text: str) -> None:
+        self._route_gen += 1
+        gen = self._route_gen
         self._state = "thinking"
         self._detail = f"Routing: {text}"
         self._refresh_ui()
 
         def _route_job() -> None:
-            res = self.router.try_handle(text)
+            try:
+                res = self.router.try_handle(text)
+            except Exception as exc:
+                if gen == self._route_gen:
+                    self.runner_events.put(RunnerEvent("error", f"Router error: {exc}"))
+                return
+            if gen != self._route_gen:
+                return
             if res.handled:
                 self.runner_events.put(RunnerEvent("local_reply", res.reply, res.source))
             else:
@@ -195,10 +205,12 @@ class FreefallTrayApp:
         self.runner.start_live_realtime()
 
     def _on_cancel(self) -> None:
+        self._route_gen += 1
         self._clear_confirm_ui()
         self.speaker.stop_speaking()
         self.overlay.clear_ink()
         self.runner.cancel_current_task()
+        self._state = "listening" if self.runner.continuous_voice else "idle"
         self._detail = "Aborted"
         self._refresh_ui()
 
