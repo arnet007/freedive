@@ -40,11 +40,26 @@ _LOCAL_QA_STARTS = re.compile(
     re.I,
 )
 
-_RE_TIME = re.compile(r"\b(?:what(?:'s| is)\s+the\s+(?:current\s+)?time|current\s+time|time\s+now|what\s+time\s+is\s+it)\b", re.I)
-_RE_DATE = re.compile(r"\b(?:what(?:'s| is)\s+(?:the\s+|today(?:'s)?\s+)date|today(?:'s)?\s+date|what\s+day\s+is\s+it)\b", re.I)
+_RE_TIME = re.compile(
+    r"\b(?:what(?:'s| is)\s+(?:the\s+)?(?:current\s+)?time|what\s+time\s+(?:is\s+it|it\s+is)|"
+    r"tell\s+me\s+the\s+time|check\s+the\s+time|current\s+time|time\s+now)\b|^\s*(?:the\s+)?time\s*\??\s*$",
+    re.I,
+)
+_RE_DATE = re.compile(
+    r"\b(?:what(?:'s| is)\s+(?:the\s+|today(?:'s)?\s+)?date|what\s+(?:date|day)\s+(?:is\s+it|it\s+is|is\s+today)|"
+    r"today(?:'s)?\s+date|current\s+date|tell\s+me\s+the\s+date)\b|^\s*(?:the\s+)?date\s*\??\s*$",
+    re.I,
+)
 _RE_WEATHER = re.compile(r"\bweather(?:\s+(?:in|for|at)\s+([a-zA-Z0-9 ,.-]{2,40}))?\b", re.I)
-_RE_STATUS = re.compile(r"\b(?:system\s+status|pc\s+status|cpu\s+usage|ram\s+usage|memory\s+usage|battery(?:\s+status)?|disk\s+space)\b", re.I)
-_RE_CALC = re.compile(r"^(?:calculate|compute|eval|what\s+is)\s+([0-9+\-*/().%\s^]{3,60})\??$", re.I)
+_RE_STATUS = re.compile(
+    r"\b(?:system\s+status|pc\s+status|cpu\s+usage|ram\s+usage|memory\s+usage|"
+    r"battery(?:\s+(?:status|percentage|level))?|disk\s+space|free\s+space|how\s+much\s+ram)\b",
+    re.I,
+)
+_RE_CALC = re.compile(
+    r"^(?:(?:calculate|compute|eval|what\s+is|what(?:'s)|how\s+much\s+is)\s+)?([0-9+\-*/().%\s^]{3,60})\??$",
+    re.I,
+)
 _RE_READ_FILE = re.compile(r"^(?:read|summari[sz]e)\s+(?:file\s+)?[\"']?([A-Za-z]:\\[^\"']+|~[\\/][^\"']+)[\"']?$", re.I)
 _RE_MCP_CALL = re.compile(r"^mcp\s+([a-zA-Z0-9_-]+)\s+([a-zA-Z0-9_.-]+)(?:\s+(\{.*\}))?$", re.I)
 
@@ -250,9 +265,11 @@ class SmartRouter:
         if _RE_STATUS.search(clean) and not _GUI_CUES.search(clean):
             return RouteResult(handled=True, source="tool", reply=get_system_status())
         if m := _RE_CALC.match(clean):
-            ans = safe_calc(m.group(1))
-            if ans is not None:
-                return RouteResult(handled=True, source="tool", reply=f"{m.group(1).strip()} = {ans}")
+            expr = m.group(1).strip()
+            if any(op in expr for op in "+-*/%^"):
+                ans = safe_calc(expr)
+                if ans is not None:
+                    return RouteResult(handled=True, source="tool", reply=f"{expr} = {ans}")
         if (m := _RE_WEATHER.search(clean)) and not _GUI_CUES.search(clean):
             return RouteResult(handled=True, source="tool", reply=_fetch_weather(m.group(1) or ""))
         if m := _RE_READ_FILE.match(clean):

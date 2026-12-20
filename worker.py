@@ -49,6 +49,7 @@ from skills_mcp import MCPManager, SkillRegistry  # noqa: E402
 
 _RE_CMD = re.compile(r"cmd\s+\d+\.\d+\s+(.+)$")
 _RE_SAY = re.compile(r'^say:\s*"(.*)"\s*$')
+_RE_ANSWER = re.compile(r'^answer\s+"(.*)"\s*$')
 _RE_TURN = re.compile(r"turn\s+(\d+):")
 
 
@@ -275,7 +276,10 @@ class PersistentWorker:
             if m := _RE_TURN.search(stripped):
                 emit("state", "thinking", f"Turn {m.group(1)}...")
             elif m := _RE_CMD.search(stripped):
-                emit("state", "acting", m.group(1))
+                cmd_text = m.group(1)
+                emit("state", "acting", cmd_text)
+                if ans := _RE_ANSWER.match(cmd_text):
+                    emit("say", ans.group(1))
             elif m := _RE_SAY.search(stripped):
                 emit("say", m.group(1))
 
