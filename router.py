@@ -1,0 +1,282 @@
+"""Smart hybrid router: handles non-GUI queries via local tools/Ollama without vision tokens."""
+
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import json
+import operator
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from memory_store import MemoryStore
+from skills_mcp import MCPManager, SkillRegistry
+
+_OLLAMA_URL = "http://127.0.0.1:11434"
+_PREFERRED_MODELS = ("qwen2.5-coder:7b", "deepseek-r1-1.5b-16k:latest", "dolphin-llama3:8b")
+
+_GUI_CUES = re.compile(
+    r"\b("
+    r"click|double[\s-]click|right[\s-]click|scroll|drag|swipe|hover|"
+    r"open|launch|close|switch\s+to|focus|minimi[sz]e|maximi[sz]e|"
+    r"save|download|upload|wallpaper|photos|chrome|edge|firefox|browser|"
+    r"tab|window|screen|this\s+image|this\s+page|on\s+screen|right\s+here|"
+    r"type|press|hotkey|win\+|ctrl\+|alt\+|shift\+|"
+    r"install|settings|set\s+as|navigate|go\s+to|search\s+google|youtube|play|pause|"
+    r"button|menu|dialog|desktop|folder|file\s+explorer"
+    r")\b",
+    re.I,
+)
+
+_LOCAL_QA_STARTS = re.compile(
+    r"^(?:what\s+(?:is|are|was|were)|who\s+is|why\s+|how\s+(?:do|does|can|to)|"
+    r"explain|define|translate|write\s+a|draft|compare|difference\s+between|"
+    r"tell\s+me\s+(?:about|a)|give\s+me\s+a)\b",
+    re.I,
+)
+
+_RE_TIME = re.compile(r"\b(?:what(?:'s| is)\s+the\s+(?:current\s+)?time|current\s+time|time\s+now|what\s+time\s+is\s+it)\b", re.I)
+_RE_DATE = re.compile(r"\b(?:what(?:'s| is)\s+(?:the\s+|today(?:'s)?\s+)date|today(?:'s)?\s+date|what\s+day\s+is\s+it)\b", re.I)
+_RE_WEATHER = re.compile(r"\bweather(?:\s+(?:in|for|at)\s+([a-zA-Z0-9 ,.-]{2,40}))?\b", re.I)
+_RE_STATUS = re.compile(r"\b(?:system\s+status|pc\s+status|cpu\s+usage|ram\s+usage|memory\s+usage|battery(?:\s+status)?|disk\s+space)\b", re.I)
+_RE_CALC = re.compile(r"^(?:calculate|compute|eval|what\s+is)\s+([0-9+\-*/().%\s^]{3,60})\??$", re.I)
+_RE_READ_FILE = re.compile(r"^(?:read|summari[sz]e)\s+(?:file\s+)?[\"']?([A-Za-z]:\\[^\"']+|~[\\/][^\"']+)[\"']?$", re.I)
+_RE_MCP_CALL = re.compile(r"^mcp\s+([a-zA-Z0-9_-]+)\s+([a-zA-Z0-9_.-]+)(?:\s+(\{.*\}))?$", re.I)
+
+_BIN_OPS: dict[type[ast.operator], Any] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY_OPS: dict[type[ast.unaryop], Any] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def safe_calc(expr: str) -> str | None:
+    """Safely evaluate basic arithmetic expressions without eval()."""
+    cleaned = expr.replace("^", "**").strip()
+    try:
+        tree = ast.parse(cleaned, mode="eval")
+    except SyntaxError:
+        return None
+
+    def _eval(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
+            if isinstance(node.op, ast.Pow):
+                right = _eval(node.right)
+                if abs(right) > 100:
+                    raise ValueError("exponent too large")
+            return float(_BIN_OPS[type(node.op)](_eval(node.left), _eval(node.right)))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+            return float(_UNARY_OPS[type(node.op)](_eval(node.operand)))
+        raise ValueError("unsupported expression")
+
+    try:
+        val = _eval(tree)
+        if abs(val - round(val)) < 1e-9:
+            return str(int(round(val)))
+        return f"{val:.6g}"
+    except Exception:
+        return None
+
+
+def get_system_status() -> str:
+    """Quick CPU, RAM, C: free disk, and battery report via PowerShell."""
+    ps = (
+        "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
+        "$os=Get-CimInstance Win32_OperatingSystem;"
+        "$ramUsed=[math]::Round(($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)/1MB,1);"
+        "$ramTot=[math]::Round($os.TotalVisibleMemorySize/1MB,1);"
+        "$d=Get-PSDrive C;"
+        "$free=[math]::Round($d.Free/1GB,1);"
+        "$bat=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1;"
+        "$bs=if($bat){\", Battery $($bat.EstimatedChargeRemaining)%\"}else{''};"
+        "Write-Output \"CPU $([math]::Round($cpu))% | RAM ${ramUsed}/${ramTot} GB | C: ${free} GB free${bs}\""
+    )
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps],
+            text=True,
+            timeout=6,
+            creationflags=flags,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return out or "System status unavailable."
+    except Exception as exc:
+        return f"System status failed: {exc}"
+
+
+def _fetch_weather(city: str = "") -> str:
+    target = city.strip().replace(" ", "+")
+    url = f"https://wttr.in/{target}?format=3" if target else "https://wttr.in/?format=3"
+    try:
+        r = httpx.get(url, timeout=5.0, headers={"User-Agent": "curl/8.0"})
+        r.raise_for_status()
+        txt = r.text.strip()
+        return txt[:160] if txt else "Weather unavailable."
+    except Exception as exc:
+        return f"Weather lookup failed: {exc}"
+
+
+def _pick_ollama_model() -> str | None:
+    try:
+        r = httpx.get(f"{_OLLAMA_URL}/api/tags", timeout=1.5)
+        r.raise_for_status()
+        names = [m["name"] for m in r.json().get("models", []) if isinstance(m, dict) and m.get("name")]
+        for pref in _PREFERRED_MODELS:
+            if pref in names:
+                return pref
+        return names[0] if names else None
+    except Exception:
+        return None
+
+
+def _ask_ollama(prompt: str, memory_ctx: str = "", model: str | None = None) -> tuple[str, str]:
+    chosen = model or _pick_ollama_model()
+    if not chosen:
+        raise RuntimeError("Ollama not running or no models installed")
+    sys_msg = (
+        "You are Freedive, a concise desktop voice assistant. "
+        "Reply in 1 to 3 short, direct sentences suitable for speaking aloud."
+    )
+    if memory_ctx:
+        sys_msg += f" {memory_ctx}"
+    payload = {
+        "model": chosen,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    r = httpx.post(f"{_OLLAMA_URL}/api/chat", json=payload, timeout=35.0)
+    r.raise_for_status()
+    reply = (r.json().get("message") or {}).get("content", "").strip()
+    # Strip <think>...</think> blocks emitted by reasoning models like deepseek-r1
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S).strip()
+    return reply or "Done.", chosen
+
+
+@dataclass
+class RouteResult:
+    handled: bool
+    source: str = ""  # memory | tool | ollama | mcp | skill
+    reply: str = ""
+    rewritten_prompt: str = ""
+
+
+class SmartRouter:
+    """Routes non-GUI tasks locally (tools, memory, MCP, Ollama) to save cloud vision tokens."""
+
+    def __init__(
+        self,
+        memory: MemoryStore,
+        skills: SkillRegistry,
+        mcp: MCPManager,
+        *,
+        enabled: bool = True,
+    ) -> None:
+        self.memory = memory
+        self.skills = skills
+        self.mcp = mcp
+        self.enabled = enabled
+
+    def toggle(self) -> bool:
+        self.enabled = not self.enabled
+        return self.enabled
+
+    def enrich_gui_prompt(self, text: str) -> str:
+        """Attach relevant memories and matching GUI skill instructions."""
+        parts = [text.strip()]
+        skill = self.skills.match(text)
+        if skill and skill.mode == "gui" and skill.body:
+            parts.append(f"[Skill '{skill.name}': {skill.body}]")
+        mem_ctx = self.memory.format_prompt_context(text, limit=3)
+        if mem_ctx:
+            parts.append(mem_ctx)
+        return " ".join(parts)
+
+    def try_handle(self, text: str) -> RouteResult:
+        clean = " ".join((text or "").strip().split())
+        if not clean:
+            return RouteResult(handled=False)
+
+        # 1. Explicit memory commands always work
+        mem_reply = self.memory.handle_memory_command(clean)
+        if mem_reply is not None:
+            return RouteResult(handled=True, source="memory", reply=mem_reply)
+
+        if not self.enabled:
+            return RouteResult(handled=False, rewritten_prompt=self.enrich_gui_prompt(clean))
+
+        # 2. Explicit MCP call: "mcp <server> <tool> {json}"
+        if m := _RE_MCP_CALL.match(clean):
+            srv, tool_name, raw_args = m.group(1), m.group(2), m.group(3)
+            try:
+                args = json.loads(raw_args) if raw_args else {}
+                out = self.mcp.call(srv, tool_name, args)
+                return RouteResult(handled=True, source="mcp", reply=out[:400])
+            except Exception as exc:
+                return RouteResult(handled=True, source="mcp", reply=f"MCP error: {exc}")
+
+        # 3. Direct tool-mode skill match
+        skill = self.skills.match(clean)
+        if skill and skill.mode == "tool" and skill.tool == "system_status":
+            return RouteResult(handled=True, source="skill", reply=get_system_status())
+
+        # 4. Instant local tools (no GUI, no LLM cost)
+        if _RE_TIME.search(clean) and not _GUI_CUES.search(clean):
+            now = dt.datetime.now().strftime("%I:%M %p").lstrip("0")
+            return RouteResult(handled=True, source="tool", reply=f"It's {now}.")
+        if _RE_DATE.search(clean) and not _GUI_CUES.search(clean):
+            today = dt.datetime.now().strftime("%A, %B %d, %Y")
+            return RouteResult(handled=True, source="tool", reply=f"Today is {today}.")
+        if _RE_STATUS.search(clean) and not _GUI_CUES.search(clean):
+            return RouteResult(handled=True, source="tool", reply=get_system_status())
+        if m := _RE_CALC.match(clean):
+            ans = safe_calc(m.group(1))
+            if ans is not None:
+                return RouteResult(handled=True, source="tool", reply=f"{m.group(1).strip()} = {ans}")
+        if (m := _RE_WEATHER.search(clean)) and not _GUI_CUES.search(clean):
+            return RouteResult(handled=True, source="tool", reply=_fetch_weather(m.group(1) or ""))
+        if m := _RE_READ_FILE.match(clean):
+            target = Path(m.group(1)).expanduser()
+            if target.exists() and target.is_file():
+                try:
+                    content = target.read_text(encoding="utf-8", errors="replace")[:4000]
+                    if clean.lower().startswith("summari"):
+                        mem_ctx = self.memory.format_prompt_context(clean)
+                        reply, mdl = _ask_ollama(f"Summarize this file briefly:\n\n{content}", mem_ctx)
+                        return RouteResult(handled=True, source=f"ollama:{mdl}", reply=reply)
+                    return RouteResult(handled=True, source="tool", reply=content[:320].replace("\n", " "))
+                except Exception as exc:
+                    return RouteResult(handled=True, source="tool", reply=f"File read failed: {exc}")
+
+        # 5. Pure text Q&A -> Local Ollama (strictly skip if any GUI cue is present!)
+        if not _GUI_CUES.search(clean) and _LOCAL_QA_STARTS.match(clean):
+            model = _pick_ollama_model()
+            if model:
+                try:
+                    mem_ctx = self.memory.format_prompt_context(clean, limit=3)
+                    reply, used = _ask_ollama(clean, mem_ctx, model=model)
+                    return RouteResult(handled=True, source=f"ollama:{used}", reply=reply)
+                except Exception:
+                    pass
+
+        return RouteResult(handled=False, rewritten_prompt=self.enrich_gui_prompt(clean))

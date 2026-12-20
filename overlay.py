@@ -149,6 +149,7 @@ class ScreenOverlay:
         self._cfm_win: tk.Toplevel | None = None
         self._cfm_lbl: tk.Label | None = None
         self._cfm_cb: Callable[[bool], None] | None = None
+        self._cfm_always_cb: Callable[[], None] | None = None
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
@@ -399,9 +400,11 @@ class ScreenOverlay:
         prompt_text: str,
         target_xy: tuple[int, int] | None,
         on_answer: Callable[[bool], None],
+        on_always: Callable[[], None] | None = None,
     ) -> None:
         """Show sleek black confirmation pill anchored beside target_xy (or below top orb)."""
         self._cfm_cb = on_answer
+        self._cfm_always_cb = on_always
         if self._cfm_win is None or not self._cfm_win.winfo_exists():
             win = tk.Toplevel(self.root)
             win.withdraw()
@@ -426,7 +429,7 @@ class ScreenOverlay:
                 font=("Segoe UI Semibold", 9),
                 anchor="w",
                 justify="left",
-                wraplength=310,
+                wraplength=340,
             )
             lbl.pack(side="left", fill="x", expand=True)
 
@@ -434,7 +437,7 @@ class ScreenOverlay:
             bot_row.pack(fill="x", pady=(6, 0))
             tk.Label(
                 bot_row,
-                text="Alt+Y: Allow  ·  Alt+N: Deny",
+                text="Alt+Y: Allow · Alt+A: Always · Alt+N: Deny",
                 bg=_BG,
                 fg=_MUTED,
                 font=("Segoe UI", 8),
@@ -449,12 +452,27 @@ class ScreenOverlay:
                 activeforeground=_TEXT,
                 relief="flat",
                 bd=0,
-                padx=9,
+                padx=8,
                 pady=2,
                 font=("Segoe UI Semibold", 8),
                 cursor="hand2",
                 command=lambda: self._emit_confirm(False),
-            ).pack(side="right", padx=(6, 0))
+            ).pack(side="right", padx=(5, 0))
+            tk.Button(
+                bot_row,
+                text="Always",
+                bg="#0F3D3E",
+                fg=_ACCENT,
+                activebackground="#145354",
+                activeforeground=_TEXT,
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                font=("Segoe UI Semibold", 8),
+                cursor="hand2",
+                command=self._emit_always,
+            ).pack(side="right", padx=(5, 0))
             tk.Button(
                 bot_row,
                 text="Allow",
@@ -464,12 +482,12 @@ class ScreenOverlay:
                 activeforeground=_TEXT,
                 relief="flat",
                 bd=0,
-                padx=9,
+                padx=8,
                 pady=2,
                 font=("Segoe UI Semibold", 8),
                 cursor="hand2",
                 command=lambda: self._emit_confirm(True),
-            ).pack(side="right", padx=(10, 0))
+            ).pack(side="right", padx=(8, 0))
 
             self._cfm_win = win
             self._cfm_lbl = lbl
@@ -510,8 +528,18 @@ class ScreenOverlay:
         if cb is not None:
             cb(approve)
 
+    def _emit_always(self) -> None:
+        always_cb = self._cfm_always_cb
+        cb = self._cfm_cb
+        self.hide_confirm()
+        if always_cb is not None:
+            always_cb()
+        elif cb is not None:
+            cb(True)
+
     def hide_confirm(self) -> None:
         self._cfm_cb = None
+        self._cfm_always_cb = None
         if self._cfm_win is not None and self._cfm_win.winfo_exists():
             self._cfm_win.withdraw()
 

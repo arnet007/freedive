@@ -38,6 +38,15 @@ from freefall.safety import KillSwitch, SafetyGate
 from freefall.tasks import TaskStore
 from freefall.telemetry import Telemetry
 
+_TRAY_DIR = Path(__file__).resolve().parent
+if str(_TRAY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TRAY_DIR))
+
+from memory_store import MemoryStore  # noqa: E402
+from orb import load_ui_prefs  # noqa: E402
+from router import SmartRouter  # noqa: E402
+from skills_mcp import MCPManager, SkillRegistry  # noqa: E402
+
 _RE_CMD = re.compile(r"cmd\s+\d+\.\d+\s+(.+)$")
 _RE_SAY = re.compile(r'^say:\s*"(.*)"\s*$')
 _RE_TURN = re.compile(r"turn\s+(\d+):")
@@ -82,6 +91,10 @@ class PersistentWorker:
 
         self.continuous = False
         self.mode = "live_noconfirm"
+        self._memory = MemoryStore()
+        self._skills = SkillRegistry()
+        self._mcp = MCPManager()
+        self._router = SmartRouter(self._memory, self._skills, self._mcp, enabled=True)
 
     @staticmethod
     def _config_mtime() -> float:
@@ -357,6 +370,15 @@ class PersistentWorker:
                 voice_task = getattr(brain, "_voice_task", None)
                 if not task_text:
                     return
+                # Route voice commands through memory / direct tools / local Ollama first
+                self._router.enabled = bool(load_ui_prefs().get("smart_router", True))
+                route = await asyncio.to_thread(self._router.try_handle, task_text)
+                if route.handled:
+                    emit("say", route.reply)
+                    emit("finished", f"[{route.source}] {route.reply}")
+                    return
+                if route.rewritten_prompt:
+                    task_text = route.rewritten_prompt
 
             def on_user_input(kind, keycode=None, at=None) -> None:
                 if self.waiting_confirm:

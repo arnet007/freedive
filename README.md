@@ -27,7 +27,7 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * `Ctrl+Alt+M` — Start / Stop continuous voice listening loop
   * `Ctrl+Alt+L` — Start Gemini Live realtime voice + screen mode
   * `Ctrl+Alt+X` — Abort current task immediately (in addition to `Esc` twice)
-  * `Alt+Y` / `Alt+N` — Allow / Deny pending confirmation (active **only** while confirmation tooltip is open)
+  * `Alt+Y` / `Alt+A` / `Alt+N` — Allow / Always Allow / Deny pending confirmation (active **only** while confirmation tooltip is open)
 
 ### 4. Windows UI Automation (`ax_win.py` in `%USERPROFILE%\freefall-cli`)
 * Pure `ctypes` COM vtable integration with `UIAutomationCore.dll` (`IUIAutomation`) in `%USERPROFILE%\freefall-cli\src\freefall\act\ax_win.py`, wired into `cli.py` and `worker.py`.
@@ -50,7 +50,17 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 ### 8. Skydive-Inspired Compact Orb, Screen Drawings & Inline Confirm Tooltip (`orb.py`, `overlay.py`)
 * **Top-center compact pulsing orb** ([`orb.py`](orb.py)): Always-on-top, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`), draggable translucent orb with a compact status pill underneath (`Idle`, `Listening`, `Working`, `Confirm`, `Error`) and quick stop (`■`) / PTT (`●`) dot. Click the orb or press `Ctrl+Alt+Space` to toggle the full popup card. UI toggles (`Compact Orb Mode`, `Show Screen Drawings`, `Show Click Ripple`) and orb position persist in `%USERPROFILE%\.freefall\ui.json`.
 * **Transparent `ink.draw` screen overlay & floating captions** ([`overlay.py`](overlay.py)): Full-screen click-through, capture-excluded canvas rendering `circle`, `rect`, `arrow`, `label`, `step`, `answer`, and `clear` events from both standard dispatch and Gemini Live, plus borderless floating `say` captions directly below the top orb (`Show Screen Drawings` toggle in tray menu).
-* **Inline target-anchored confirmation tooltip** ([`overlay.py`](overlay.py), [`tray_icon.py`](tray_icon.py)): Sleek clickable black pill anchored beside the target `(x, y)` coordinates (or centered below the top orb for keyboard shortcuts). Registers temporary one-shot global hotkeys **`Alt+Y`** (`Allow`) and **`Alt+N`** (`Deny`) **only while a confirmation is pending**, then unregisters them immediately afterward.
+* **Inline target-anchored confirmation tooltip** ([`overlay.py`](overlay.py), [`tray_icon.py`](tray_icon.py)): Sleek clickable black pill anchored beside the target `(x, y)` coordinates (or centered below the top orb for keyboard shortcuts). Registers temporary one-shot global hotkeys **`Alt+Y`** (`Allow`), **`Alt+A`** (`Always`), and **`Alt+N`** (`Deny`) **only while a confirmation is pending**, then unregisters them immediately afterward.
+
+### 9. OpenJarvis-Inspired Local AI Upgrades (`tts.py`, `router.py`, `memory_store.py`, `skills_mcp.py`)
+* **Kokoro local neural TTS** ([`tts.py`](tts.py)): Uses `kokoro-onnx` (`kokoro-v1.0.int8.onnx` + `voices-v1.0.bin` in `%USERPROFILE%\.freefall\models\kokoro\`) for natural offline spoken replies via `sounddevice`, with automatic fallback to Windows `SAPI.SpVoice`. Toggle in tray → **Assistant → Kokoro Neural TTS**.
+* **Smart hybrid local router** ([`router.py`](router.py)): Routes non-GUI requests (time/date, math, CPU/RAM/battery/disk status, weather, local file read/summarize, pure text Q&A via local Ollama `qwen2.5-coder:7b`) directly without taking screenshots or spending cloud vision tokens. GUI commands automatically pass through to Freefall's planner. Toggle in tray → **Assistant → Smart Local Router**.
+* **Persistent memory & approval store** ([`memory_store.py`](memory_store.py)): SQLite database at `%USERPROFILE%\.freefall\memory.sqlite`:
+  * Say or type *"remember that ..."*, *"forget ..."*, or *"what do you remember?"* — relevant memories are automatically attached to future GUI and local prompts.
+  * Clicking **Always** (or pressing **`Alt+A`**) on a confirmation stores a canonical rule (never wildcarding unrestricted clicks or arbitrary `type` commands) so safe repeated actions auto-approve. Manage rules in tray → **Assistant → Clear Always-Allow Rules**.
+* **Skills catalog & MCP stdio bridge** ([`skills_mcp.py`](skills_mcp.py)):
+  * Markdown skills (`agentskills.io`-style frontmatter) live in `%USERPROFILE%\.freefall\skills\` (auto-seeds `set-wallpaper.md`, `find-download.md`, `system-status.md`).
+  * Pure-Python stdio JSON-RPC 2.0 MCP client configured via `%USERPROFILE%\.freefall\mcp_servers.json` (connect OpenJarvis or any external MCP server, then invoke `mcp <server> <tool> {json}`). Reload live from tray → **Assistant → Reload Skills & MCP**.
 
 ---
 
@@ -65,7 +75,10 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `tray_icon.py` | Win32 `Shell_NotifyIcon` tray icon, menu, and global hotkeys |
 | `worker.py` | Persistent Freefall worker process (`whisper:turbo` kept hot in RAM) |
 | `runner.py` | Loopback TCP supervisor for `worker.py` |
-| `tts.py` | Non-blocking Windows `SAPI.SpVoice` speaker |
+| `tts.py` | Non-blocking Kokoro ONNX neural TTS with Windows `SAPI.SpVoice` fallback |
+| `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
+| `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
+| `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
 | `ripple.py` | Capture-excluded, click-through pointer ripple overlay |

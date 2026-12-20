@@ -69,6 +69,7 @@ class FloatingPopup:
         on_stop_task: Callable[[], None],
         on_cycle_mode: Callable[[], None],
         on_confirm: Callable[[bool], None],
+        on_always_confirm: Callable[[], None] | None = None,
         on_open_log: Callable[[], None] | None = None,
         on_open_runs: Callable[[], None] | None = None,
     ) -> None:
@@ -79,6 +80,7 @@ class FloatingPopup:
         self.on_stop_task = on_stop_task
         self.on_cycle_mode = on_cycle_mode
         self.on_confirm = on_confirm
+        self.on_always_confirm = on_always_confirm or (lambda: on_confirm(True))
         self.on_open_log = on_open_log or (lambda: None)
         self.on_open_runs = on_open_runs or (lambda: None)
 
@@ -235,12 +237,25 @@ class FloatingPopup:
             fg=TEXT,
             relief="flat",
             bd=0,
-            padx=8,
+            padx=7,
             pady=2,
             font=("Segoe UI Semibold", 8),
             cursor="hand2",
             command=lambda: self._answer_confirm(True),
-        ).pack(side="right", padx=(6, 0))
+        ).pack(side="right", padx=(5, 0))
+        tk.Button(
+            self.confirm_frame,
+            text="Always",
+            bg="#0F3D3E",
+            fg=ACCENT,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            font=("Segoe UI Semibold", 8),
+            cursor="hand2",
+            command=self._answer_always_confirm,
+        ).pack(side="right", padx=(5, 0))
         tk.Button(
             self.confirm_frame,
             text="Deny",
@@ -248,7 +263,7 @@ class FloatingPopup:
             fg=TEXT,
             relief="flat",
             bd=0,
-            padx=8,
+            padx=7,
             pady=2,
             font=("Segoe UI Semibold", 8),
             cursor="hand2",
@@ -507,6 +522,13 @@ class FloatingPopup:
         self._restore_app_focus()
         self.root.update_idletasks()
         self.on_confirm(approve)
+
+    def _answer_always_confirm(self) -> None:
+        self.confirm_frame.pack_forget()
+        self._repack_height()
+        self._restore_app_focus()
+        self.root.update_idletasks()
+        self.on_always_confirm()
 
     def show(self, focus_input: bool = True) -> None:
         self.root.deiconify()

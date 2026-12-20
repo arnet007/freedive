@@ -16,15 +16,18 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from env_utils import APP_DIR as ENV_APP_DIR, RUNS_DIR, acquire_single_instance  # noqa: E402
+from memory_store import MemoryStore  # noqa: E402
 from orb import FloatingOrb, load_ui_prefs, save_ui_prefs  # noqa: E402
 from overlay import ScreenOverlay, parse_confirm_target  # noqa: E402
 from popup import FloatingPopup  # noqa: E402
 from profiles import apply_profile, fetch_openrouter_balance, read_active_profile  # noqa: E402
 from ripple import ClickRippleOverlay  # noqa: E402
+from router import SmartRouter  # noqa: E402
 from runner import FreefallRunner, RunMode, RunnerEvent  # noqa: E402
+from skills_mcp import MCPManager, SkillRegistry, mcp_config_path, skills_dir  # noqa: E402
 from startup import is_startup_enabled, set_startup_enabled  # noqa: E402
 from tray_icon import Win32TrayIcon  # noqa: E402
-from tts import Speaker  # noqa: E402
+from tts import Speaker, kokoro_available  # noqa: E402
 
 MODES: tuple[RunMode, ...] = ("live_noconfirm", "live_confirm", "dry_run")
 
@@ -47,8 +50,20 @@ class FreefallTrayApp:
         self._active_profile = read_active_profile()
         self._prefs = load_ui_prefs()
         self._confirm_pending = False
+        self._pending_confirm_text = ""
 
-        self.speaker = Speaker(enabled=True)
+        self.memory = MemoryStore()
+        self.skills = SkillRegistry()
+        self.mcp = MCPManager()
+        self.router = SmartRouter(
+            self.memory,
+            self.skills,
+            self.mcp,
+            enabled=bool(self._prefs.get("smart_router", True)),
+        )
+
+        tts_engine = str(self._prefs.get("tts_engine", "auto"))
+        self.speaker = Speaker(enabled=True, engine=tts_engine)
         self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
         self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
         init_orb_pos = None
@@ -71,6 +86,7 @@ class FreefallTrayApp:
             on_stop_task=self.runner.cancel_current_task,
             on_cycle_mode=self._on_cycle_mode,
             on_confirm=self._on_confirm,
+            on_always_confirm=self._on_always_confirm,
             on_open_log=self._open_worker_log,
             on_open_runs=self._open_runs_folder,
         )
@@ -89,6 +105,9 @@ class FreefallTrayApp:
                 self.ripple.enabled,
                 bool(self._prefs.get("compact_orb", True)),
                 self.overlay.enabled,
+                self.router.enabled,
+                self.speaker.engine_pref != "sapi",
+                self._assistant_summary(),
             ),
         )
         if self._prefs.get("compact_orb", True):
@@ -97,8 +116,25 @@ class FreefallTrayApp:
         self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
         self.tray.start()
         self._refresh_balance_async()
+        self._reload_skills_mcp_async(notify=False)
         self._refresh_ui()
         self.root.after(60, self._poll)
+
+    def _assistant_summary(self) -> str:
+        m_cnt = len(self.memory.list_memories(limit=200))
+        a_cnt = len(self.memory.list_approvals())
+        s_cnt = len(self.skills.skills)
+        return f"Mem:{m_cnt} · Rules:{a_cnt} · Skills:{s_cnt} · {self.mcp.summary()}"
+
+    def _reload_skills_mcp_async(self, notify: bool = True) -> None:
+        def _job() -> None:
+            s_cnt = self.skills.reload()
+            srv_cnt, tool_cnt = self.mcp.reload()
+            if notify:
+                msg = f"Reloaded: {s_cnt} skills, {srv_cnt} MCP server(s), {tool_cnt} tools"
+                self.runner_events.put(RunnerEvent("detail", msg))
+
+        threading.Thread(target=_job, daemon=True).start()
 
     def popup_toggle(self) -> None:
         self.popup.toggle()
@@ -121,9 +157,18 @@ class FreefallTrayApp:
 
     def _on_send_text(self, text: str) -> None:
         self._state = "thinking"
-        self._detail = f"Running: {text}"
+        self._detail = f"Routing: {text}"
         self._refresh_ui()
-        self.runner.run_text(text)
+
+        def _route_job() -> None:
+            res = self.router.try_handle(text)
+            if res.handled:
+                self.runner_events.put(RunnerEvent("local_reply", res.reply, res.source))
+            else:
+                prompt = res.rewritten_prompt or text
+                self.runner_events.put(RunnerEvent("dispatch_gui", prompt, text))
+
+        threading.Thread(target=_route_job, daemon=True).start()
 
     def _on_toggle_mic(self) -> None:
         if self.runner.continuous_voice:
@@ -179,12 +224,20 @@ class FreefallTrayApp:
         if self._confirm_pending:
             self._confirm_pending = False
             self.tray.set_confirm_hotkeys(False)
+        self._pending_confirm_text = ""
         self.overlay.hide_confirm()
         self.popup.hide_confirmation()
 
     def _on_confirm(self, approve: bool) -> None:
         self._clear_confirm_ui()
         self.runner.send_confirmation(approve)
+
+    def _on_always_confirm(self) -> None:
+        if self._pending_confirm_text:
+            pat = self.memory.always_allow(self._pending_confirm_text)
+            if pat:
+                self.popup.add_history(f"Always allowed: {pat}")
+        self._on_confirm(True)
 
     def _refresh_balance_async(self, notify_popup: bool = False) -> None:
         self._balance_text = "OpenRouter: checking..."
@@ -245,6 +298,39 @@ class FreefallTrayApp:
         self._detail = "Click ripple: ON" if on else "Click ripple: OFF"
         self._refresh_ui()
 
+    def _toggle_router(self) -> None:
+        on = self.router.toggle()
+        self._prefs["smart_router"] = on
+        save_ui_prefs(self._prefs)
+        self._detail = "Smart local router: ON" if on else "Smart local router: OFF"
+        self._refresh_ui()
+
+    def _toggle_kokoro(self) -> None:
+        new_engine = "sapi" if self.speaker.engine_pref != "sapi" else "auto"
+        self.speaker.set_engine(new_engine)
+        self._prefs["tts_engine"] = new_engine
+        save_ui_prefs(self._prefs)
+        if new_engine == "auto" and not kokoro_available():
+            self._detail = "Kokoro model missing — using Windows SAPI fallback"
+        else:
+            self._detail = "TTS: Kokoro neural (local)" if new_engine == "auto" else "TTS: Windows SAPI"
+        self._refresh_ui()
+
+    def _open_skills_folder(self) -> None:
+        d = skills_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(d))
+
+    def _edit_mcp_config(self) -> None:
+        p = mcp_config_path()
+        self.mcp.ensure_template()
+        os.startfile(str(p))
+
+    def _clear_approvals(self) -> None:
+        removed = self.memory.clear_approvals()
+        self._detail = f"Cleared {removed} always-allow rule(s)"
+        self._refresh_ui()
+
     def _open_worker_log(self) -> None:
         log_path = ENV_APP_DIR / "worker.log"
         if log_path.exists():
@@ -256,6 +342,7 @@ class FreefallTrayApp:
 
     def _quit(self) -> None:
         self._clear_confirm_ui()
+        self.mcp.close()
         self.orb.close()
         self.overlay.close()
         self.speaker.close()
@@ -292,9 +379,24 @@ class FreefallTrayApp:
                 self._toggle_draw()
             elif action == "toggle_ripple":
                 self._toggle_ripple()
+            elif action == "toggle_router":
+                self._toggle_router()
+            elif action == "toggle_kokoro":
+                self._toggle_kokoro()
+            elif action == "reload_skills_mcp":
+                self._reload_skills_mcp_async(notify=True)
+            elif action == "open_skills":
+                self._open_skills_folder()
+            elif action == "edit_mcp":
+                self._edit_mcp_config()
+            elif action == "clear_approvals":
+                self._clear_approvals()
             elif action == "confirm_hotkey":
                 if self._confirm_pending:
-                    self._on_confirm(arg == "allow")
+                    if arg == "always":
+                        self._on_always_confirm()
+                    else:
+                        self._on_confirm(arg == "allow")
             elif action == "open_log":
                 self._open_worker_log()
             elif action == "open_runs":
@@ -339,14 +441,32 @@ class FreefallTrayApp:
                 if ev.text.startswith("Live act: "):
                     self.ripple.show_for_command(ev.text)
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
+            elif ev.kind == "local_reply":
+                self._state = "listening" if self.runner.continuous_voice else "idle"
+                src = ev.extra or "local"
+                self._detail = ev.text
+                self.popup.add_history(f"[{src}] {ev.text}")
+                self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+                self.overlay.show_caption(ev.text)
+                self.speaker.say(ev.text)
+            elif ev.kind == "dispatch_gui":
+                self._state = "thinking"
+                self._detail = f"Running: {ev.extra or ev.text}"
+                self.runner.run_text(ev.text)
             elif ev.kind == "confirm":
+                auto_ok, pat = self.memory.is_auto_allowed(ev.text)
+                if auto_ok:
+                    self.popup.add_history(f"✓ Auto-allowed: {pat}")
+                    self.runner.send_confirmation(True)
+                    continue
                 self._state = "confirm"
-                self._detail = "Waiting for your confirmation (Alt+Y / Alt+N)"
+                self._detail = "Waiting for confirmation (Alt+Y / Alt+A / Alt+N)"
                 self._confirm_pending = True
+                self._pending_confirm_text = ev.text
                 self.tray.set_confirm_hotkeys(True)
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
                 target_xy = parse_confirm_target(ev.extra, ev.text)
-                self.overlay.show_confirm(ev.text, target_xy, self._on_confirm)
+                self.overlay.show_confirm(ev.text, target_xy, self._on_confirm, on_always=self._on_always_confirm)
                 self.popup.add_history(ev.text)
                 if not self._prefs.get("compact_orb", True):
                     self.popup.show_confirmation(ev.text, pop_open=True)

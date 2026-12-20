@@ -41,6 +41,13 @@ ID_TOGGLE_RIPPLE = 1018
 ID_OPEN_LOG = 1019
 ID_TOGGLE_ORB = 1020
 ID_TOGGLE_DRAW = 1021
+ID_TOGGLE_ROUTER = 1022
+ID_TOGGLE_KOKORO = 1023
+ID_RELOAD_SKILLS_MCP = 1024
+ID_OPEN_SKILLS = 1025
+ID_EDIT_MCP = 1026
+ID_CLEAR_APPROVALS = 1027
+ID_ASSISTANT_INFO = 1028
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -49,6 +56,7 @@ HOTKEY_CANCEL = 4
 HOTKEY_LIVE_REALTIME = 5
 HOTKEY_CONFIRM_ALLOW = 6
 HOTKEY_CONFIRM_DENY = 7
+HOTKEY_CONFIRM_ALWAYS = 8
 
 STATE_COLORS: dict[str, tuple[str, str]] = {
     "idle": ("#1E2430", "#8B95A5"),
@@ -83,11 +91,13 @@ class Win32TrayIcon:
         self,
         action_queue: queue.Queue[tuple[str, str]],
         get_state: Callable[[], tuple[str, bool, str, bool]],
-        get_extra: Callable[[], tuple[str, str, bool, bool, bool, bool]] | None = None,
+        get_extra: Callable[[], tuple[str, str, bool, bool, bool, bool, bool, bool, str]] | None = None,
     ) -> None:
         self.actions = action_queue
         self.get_state = get_state
-        self.get_extra = get_extra or (lambda: ("OpenRouter: checking...", "cloud_accurate", False, True, True, True))
+        self.get_extra = get_extra or (
+            lambda: ("OpenRouter: checking...", "cloud_accurate", False, True, True, True, True, True, "Mem: 0 · Rules: 0")
+        )
         self.icon_paths = ensure_state_icons()
         self._hicons: dict[str, int] = {}
         self._hwnd: int = 0
@@ -228,7 +238,17 @@ class Win32TrayIcon:
             win32gui.AppendMenu(mode_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, mode_menu, "Mode")
 
-        balance_text, active_profile, startup_on, ripple_on, compact_on, draw_on = self.get_extra()
+        (
+            balance_text,
+            active_profile,
+            startup_on,
+            ripple_on,
+            compact_on,
+            draw_on,
+            router_on,
+            kokoro_on,
+            assistant_summary,
+        ) = self.get_extra()
         profile_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
             (ID_PROFILE_CLOUD_ACCURATE, "Cloud Accurate (claude-sonnet-5.5)", "cloud_accurate"),
@@ -238,6 +258,19 @@ class Win32TrayIcon:
             flags = win32con.MF_STRING | (win32con.MF_CHECKED if active_profile == key else win32con.MF_UNCHECKED)
             win32gui.AppendMenu(profile_menu, flags, item_id, label)
         win32gui.AppendMenu(menu, win32con.MF_POPUP, profile_menu, "Profile")
+
+        assistant_menu = win32gui.CreatePopupMenu()
+        router_flag = win32con.MF_STRING | (win32con.MF_CHECKED if router_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(assistant_menu, router_flag, ID_TOGGLE_ROUTER, "Smart Local Router (Ollama + Tools)")
+        kokoro_flag = win32con.MF_STRING | (win32con.MF_CHECKED if kokoro_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(assistant_menu, kokoro_flag, ID_TOGGLE_KOKORO, "Kokoro Neural TTS (local)")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_ASSISTANT_INFO, assistant_summary)
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RELOAD_SKILLS_MCP, "Reload Skills & MCP")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_OPEN_SKILLS, "Open Skills Folder")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_EDIT_MCP, "Edit MCP Servers JSON")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_CLEAR_APPROVALS, "Clear Always-Allow Rules")
+        win32gui.AppendMenu(menu, win32con.MF_POPUP, assistant_menu, "Assistant")
 
         orb_flag = win32con.MF_STRING | (win32con.MF_CHECKED if compact_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(menu, orb_flag, ID_TOGGLE_ORB, "Compact Orb Mode")
@@ -304,6 +337,18 @@ class Win32TrayIcon:
             self.actions.put(("toggle_draw", ""))
         elif cmd == ID_TOGGLE_RIPPLE:
             self.actions.put(("toggle_ripple", ""))
+        elif cmd == ID_TOGGLE_ROUTER:
+            self.actions.put(("toggle_router", ""))
+        elif cmd == ID_TOGGLE_KOKORO:
+            self.actions.put(("toggle_kokoro", ""))
+        elif cmd == ID_RELOAD_SKILLS_MCP:
+            self.actions.put(("reload_skills_mcp", ""))
+        elif cmd == ID_OPEN_SKILLS:
+            self.actions.put(("open_skills", ""))
+        elif cmd == ID_EDIT_MCP:
+            self.actions.put(("edit_mcp", ""))
+        elif cmd == ID_CLEAR_APPROVALS:
+            self.actions.put(("clear_approvals", ""))
         elif cmd == ID_OPEN_LOG:
             self.actions.put(("open_log", ""))
         elif cmd == ID_OPEN_RUNS:
@@ -325,10 +370,12 @@ class Win32TrayIcon:
                 cmods = win32con.MOD_ALT | 0x4000  # MOD_NOREPEAT
                 user32.RegisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW, cmods, ord("Y"))
                 user32.RegisterHotKey(hwnd, HOTKEY_CONFIRM_DENY, cmods, ord("N"))
+                user32.RegisterHotKey(hwnd, HOTKEY_CONFIRM_ALWAYS, cmods, ord("A"))
                 self._confirm_hotkeys_on = True
             elif not want and self._confirm_hotkeys_on:
                 user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW)
                 user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_DENY)
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALWAYS)
                 self._confirm_hotkeys_on = False
             return 0
         if msg == WM_QUIT_TRAY:
@@ -341,6 +388,7 @@ class Win32TrayIcon:
             if self._confirm_hotkeys_on:
                 user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALLOW)
                 user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_DENY)
+                user32.UnregisterHotKey(hwnd, HOTKEY_CONFIRM_ALWAYS)
                 self._confirm_hotkeys_on = False
             self._remove_tray_icon()
             win32gui.DestroyWindow(hwnd)
@@ -359,6 +407,8 @@ class Win32TrayIcon:
                 self.actions.put(("live_realtime", ""))
             elif wparam == HOTKEY_CONFIRM_ALLOW:
                 self.actions.put(("confirm_hotkey", "allow"))
+            elif wparam == HOTKEY_CONFIRM_ALWAYS:
+                self.actions.put(("confirm_hotkey", "always"))
             elif wparam == HOTKEY_CONFIRM_DENY:
                 self.actions.put(("confirm_hotkey", "deny"))
             return 0

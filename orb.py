@@ -27,6 +27,8 @@ DEFAULT_UI_PREFS: dict[str, Any] = {
     "compact_orb": True,
     "show_drawings": True,
     "show_ripple": True,
+    "smart_router": True,
+    "tts_engine": "auto",  # auto | kokoro | sapi
 }
 
 STATE_STYLE: dict[str, tuple[str, str, str]] = {
@@ -50,9 +52,11 @@ def load_ui_prefs(path: Path | None = None) -> dict[str, Any]:
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
-            for key in ("compact_orb", "show_drawings", "show_ripple"):
+            for key in ("compact_orb", "show_drawings", "show_ripple", "smart_router"):
                 if key in raw:
                     prefs[key] = bool(raw[key])
+            if raw.get("tts_engine") in ("auto", "kokoro", "sapi"):
+                prefs["tts_engine"] = str(raw["tts_engine"])
             for key in ("orb_x", "orb_y"):
                 if isinstance(raw.get(key), (int, float)):
                     prefs[key] = int(raw[key])
