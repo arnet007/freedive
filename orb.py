@@ -408,7 +408,7 @@ class FloatingOrb:
         w, h = img.size
         arr = np.asarray(img, dtype=np.uint8)
         # Premultiply RGB by alpha for AC_SRC_ALPHA and reorder RGBA -> BGRA
-        a = arr[..., 3:4].astype(np.float32) / 255.0
+        a = arr[..., 3].astype(np.float32) / 255.0
         bgra = np.empty_like(arr)
         bgra[..., 0] = np.clip(arr[..., 2].astype(np.float32) * a, 0, 255).astype(np.uint8)
         bgra[..., 1] = np.clip(arr[..., 1].astype(np.float32) * a, 0, 255).astype(np.uint8)
