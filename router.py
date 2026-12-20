@@ -146,6 +146,15 @@ def get_system_status() -> str:
         return f"System status failed: {exc}"
 
 
+def _clean_for_speech(text: str) -> str:
+    """Strip emojis/symbols and expand temperature units so Kokoro TTS sounds natural."""
+    out = text or ""
+    out = out.replace("°C", " degrees Celsius").replace("°F", " degrees Fahrenheit")
+    out = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]", "", out)
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    return out
+
+
 def _fetch_weather(city: str = "") -> str:
     cleaned = re.sub(r"[?.!,]+$", "", (city or "").strip())
     if cleaned.lower() in _WEATHER_STOP:
@@ -155,7 +164,7 @@ def _fetch_weather(city: str = "") -> str:
     try:
         r = httpx.get(url, timeout=5.0, headers={"User-Agent": "curl/8.0"})
         r.raise_for_status()
-        txt = r.text.strip()
+        txt = _clean_for_speech(r.text.strip())
         return txt[:160] if txt else "Weather unavailable."
     except Exception as exc:
         return f"Weather lookup failed: {exc}"
@@ -172,6 +181,98 @@ def _pick_ollama_model() -> str | None:
         return names[0] if names else None
     except Exception:
         return None
+
+
+_NATURAL_MCP_CUES = re.compile(
+    r"\b("
+    r"search\s+(?:the\s+)?web|look\s+up|latest\s+|news\s+|who\s+won|price\s+of|"
+    r"downloads?|desktop|documents|find\s+(?:the\s+)?file|list\s+files|recent\s+files|read\s+file|"
+    r"git\s+(?:status|log|commits?)|github|stars?\s+on|open\s+issues|repo|"
+    r"system\s+status|cpu|ram|battery|disk"
+    r")\b",
+    re.I,
+)
+
+
+def _ask_openrouter_with_mcp(
+    prompt: str,
+    mcp: MCPManager,
+    memory_ctx: str = "",
+) -> tuple[str, str]:
+    """Use fast text-only OpenRouter tool calling to auto-discover & execute MCP tools."""
+    key = os.environ.get("OPENROUTER_API_KEY") or load_windows_env().get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY not set")
+    tools = mcp.tool_specs()
+    sys_msg = (
+        "You are Freedive, a concise desktop voice assistant. "
+        "Use the provided MCP tools whenever helpful to inspect files, search the web, "
+        "check git/GitHub, or read system status. "
+        "Answer in 1 to 2 crisp, natural sentences with no emojis or markdown, suitable for speaking aloud."
+    )
+    if memory_ctx:
+        sys_msg += f" {memory_ctx}"
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": prompt},
+    ]
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    body: dict[str, Any] = {
+        "model": _FAST_CLOUD_MODEL,
+        "max_tokens": 180,
+        "messages": messages,
+    }
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+
+    r = httpx.post(_OPENROUTER_URL, headers=headers, json=body, timeout=12.0)
+    r.raise_for_status()
+    msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+    tool_calls = msg.get("tool_calls") or []
+    if not tool_calls:
+        txt = _clean_for_speech(str(msg.get("content") or ""))
+        if not txt:
+            raise RuntimeError("Empty OpenRouter reply")
+        return txt, f"text:{_FAST_CLOUD_MODEL.split('/')[-1]}"
+
+    # Execute up to 3 tool calls and synthesize a concise spoken reply
+    messages.append(msg)
+    used_labels: list[str] = []
+    for tc in tool_calls[:3]:
+        fn = tc.get("function") or {}
+        fn_name = str(fn.get("name") or "")
+        raw_args = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+        except Exception:
+            args = {}
+        try:
+            label, result = mcp.call_by_fullname(fn_name, args)
+        except Exception as exc:
+            label, result = fn_name, f"Tool error: {exc}"
+        used_labels.append(label)
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tc.get("id", ""),
+                "name": fn_name,
+                "content": str(result)[:3500],
+            }
+        )
+
+    r2 = httpx.post(
+        _OPENROUTER_URL,
+        headers=headers,
+        json={"model": _FAST_CLOUD_MODEL, "max_tokens": 140, "messages": messages},
+        timeout=12.0,
+    )
+    r2.raise_for_status()
+    final_txt = _clean_for_speech(str((((r2.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "")))
+    if not final_txt:
+        raise RuntimeError("Empty reply after tool call")
+    return final_txt, f"mcp:{'+'.join(used_labels)}"
 
 
 def _ask_openrouter_text(prompt: str, memory_ctx: str = "") -> tuple[str, str]:
@@ -328,19 +429,35 @@ class SmartRouter:
                 except Exception as exc:
                     return RouteResult(handled=True, source="tool", reply=f"File read failed: {exc}")
 
-        # 5. Pure text Q&A -> Fast cloud text-only (or Ollama offline); never hijack mouse/GUI!
-        if not _GUI_CUES.search(clean) and _LOCAL_QA_STARTS.match(clean):
+        # 5. Natural-language MCP auto-discovery + fast text Q&A (never hijack mouse/GUI!)
+        is_gui = bool(_GUI_CUES.search(clean))
+        wants_mcp = bool(self.mcp.tools) and bool(_NATURAL_MCP_CUES.search(clean))
+        wants_qa = bool(_LOCAL_QA_STARTS.match(clean))
+        # Allow explicit "open chrome" etc. to always stay GUI; ignore "open-jarvis" or "open issues"
+        explicit_gui = bool(
+            re.search(
+                r"\b(click|drag|scroll|wallpaper|photos|chrome|edge|firefox|browser|tab|close\s+tab|press|hotkey|type\s+)\b"
+                r"|\bopen\s+(?:a\s+|the\s+|my\s+)?(?:chrome|edge|firefox|browser|app|window|tab|photos|settings|notepad|explorer|calculator)\b",
+                clean,
+                re.I,
+            )
+        )
+        if (wants_mcp and not explicit_gui) or (not is_gui and wants_qa):
             mem_ctx = self.memory.format_prompt_context(clean, limit=3)
             try:
-                reply, used = _ask_openrouter_text(clean, mem_ctx)
-                return RouteResult(handled=True, source=f"text:{used.split('/')[-1]}", reply=reply)
+                if self.mcp.tools:
+                    reply, src = _ask_openrouter_with_mcp(clean, self.mcp, mem_ctx)
+                else:
+                    reply, used = _ask_openrouter_text(clean, mem_ctx)
+                    src = f"text:{used.split('/')[-1]}"
+                return RouteResult(handled=True, source=src, reply=reply)
             except Exception:
                 pass
             model = _pick_ollama_model()
             if model:
                 try:
                     reply, used = _ask_ollama(clean, mem_ctx, model=model)
-                    return RouteResult(handled=True, source=f"ollama:{used}", reply=reply)
+                    return RouteResult(handled=True, source=f"ollama:{used}", reply=_clean_for_speech(reply))
                 except Exception as exc:
                     return RouteResult(handled=True, source="router", reply=f"Text reply timed out ({exc}).")
             return RouteResult(handled=True, source="router", reply="Could not reach text model right now.")

@@ -1,0 +1,370 @@
+"""Built-in zero-key MCP stdio server for Freedive (filesystem, web search, git/GitHub, system)."""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote_plus
+
+import httpx
+
+_BLOCKED_NAMES = frozenset({".env", "id_rsa", "id_ed25519", "credentials.json", "cookies", "login data"})
+_ALLOWED_ROOTS = [
+    Path.home().resolve(),
+]
+
+
+def _resolve_user_path(raw: str) -> Path:
+    text = (raw or "").strip()
+    if not text:
+        return Path.home() / "Downloads"
+    low = text.lower()
+    shortcuts = {
+        "downloads": Path.home() / "Downloads",
+        "desktop": Path.home() / "Desktop",
+        "documents": Path.home() / "Documents",
+        "home": Path.home(),
+        "projects": Path.home() / "projects",
+    }
+    if low in shortcuts:
+        return shortcuts[low].resolve()
+    p = Path(text).expanduser().resolve()
+    if not any(p == root or root in p.parents for root in _ALLOWED_ROOTS):
+        raise ValueError(f"Path outside user directory is not allowed: {p}")
+    return p
+
+
+def _is_blocked(path: Path) -> bool:
+    return path.name.lower() in _BLOCKED_NAMES or path.suffix.lower() in {".pem", ".key", ".pfx"}
+
+
+def _tool_fs_list(args: dict[str, Any]) -> str:
+    folder = _resolve_user_path(str(args.get("path") or "downloads"))
+    if not folder.exists() or not folder.is_dir():
+        return f"Directory not found: {folder}"
+    limit = max(1, min(int(args.get("limit") or 20), 50))
+    items = sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+    lines: list[str] = []
+    for p in items[:limit]:
+        if _is_blocked(p):
+            continue
+        kind = "DIR" if p.is_dir() else f"{p.stat().st_size // 1024}KB"
+        lines.append(f"{p.name} ({kind})")
+    return f"{folder}: " + (", ".join(lines) if lines else "empty")
+
+
+def _tool_fs_read(args: dict[str, Any]) -> str:
+    path = _resolve_user_path(str(args.get("path") or ""))
+    if not path.exists() or not path.is_file():
+        return f"File not found: {path}"
+    if _is_blocked(path):
+        return "Blocked sensitive file."
+    max_chars = max(200, min(int(args.get("max_chars") or 2500), 6000))
+    return path.read_text(encoding="utf-8", errors="replace")[:max_chars]
+
+
+def _tool_fs_search(args: dict[str, Any]) -> str:
+    folder = _resolve_user_path(str(args.get("path") or "downloads"))
+    query = str(args.get("query") or "").strip().lower()
+    if not query:
+        return "Missing search query."
+    if not folder.exists() or not folder.is_dir():
+        return f"Directory not found: {folder}"
+    hits: list[str] = []
+    # Bound depth/count so searches stay fast
+    checked = 0
+    for p in folder.rglob("*"):
+        checked += 1
+        if checked > 2500:
+            break
+        if query in p.name.lower() and not _is_blocked(p):
+            try:
+                rel = p.relative_to(folder)
+            except ValueError:
+                rel = p.name
+            hits.append(str(rel))
+            if len(hits) >= 15:
+                break
+    return f"Matches in {folder}: " + (", ".join(hits) if hits else "none")
+
+
+def _tool_web_search(args: dict[str, Any]) -> str:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "Missing search query."
+    max_results = max(1, min(int(args.get("max_results") or 4), 6))
+    # DuckDuckGo Lite HTML (zero API key, fast plain HTML)
+    try:
+        r = httpx.get(
+            f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Freedive/1.0"},
+            timeout=7.0,
+            follow_redirects=True,
+        )
+        r.raise_for_status()
+        body = r.text
+        links = re.findall(r'<a[^>]+class=[\'"]result-link[\'"][^>]*>(.*?)</a>', body, re.I | re.S)
+        snippets = re.findall(r'<td[^>]+class=[\'"]result-snippet[\'"][^>]*>(.*?)</td>', body, re.I | re.S)
+        results: list[str] = []
+        for i in range(min(max_results, len(links))):
+            title = html.unescape(re.sub(r"<[^>]+>", "", links[i])).strip()
+            snip = html.unescape(re.sub(r"<[^>]+>", "", snippets[i])).strip() if i < len(snippets) else ""
+            snip = " ".join(snip.split())[:180]
+            results.append(f"{i + 1}. {title} — {snip}" if snip else f"{i + 1}. {title}")
+        if results:
+            return "\n".join(results)
+    except Exception:
+        pass
+    # Fallback: DuckDuckGo Instant Answer JSON
+    try:
+        r = httpx.get(
+            f"https://api.duckduckgo.com/?q={quote_plus(query)}&format=json&no_html=1&skip_disambig=1",
+            timeout=6.0,
+        )
+        data = r.json()
+        abstract = str(data.get("AbstractText") or "").strip()
+        if abstract:
+            return abstract[:600]
+        topics = [str(t.get("Text", "")).strip() for t in data.get("RelatedTopics", []) if isinstance(t, dict) and t.get("Text")]
+        if topics:
+            return "\n".join(topics[:max_results])
+    except Exception as exc:
+        return f"Web search failed: {exc}"
+    return f"No web results found for '{query}'."
+
+
+def _run_git(repo_path: Path, git_args: list[str]) -> str:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    out = subprocess.check_output(
+        ["git", "-C", str(repo_path), *git_args],
+        text=True,
+        timeout=6,
+        stderr=subprocess.STDOUT,
+        creationflags=flags,
+    ).strip()
+    return out
+
+
+def _tool_git_status(args: dict[str, Any]) -> str:
+    repo = _resolve_user_path(str(args.get("path") or str(Path(__file__).resolve().parent)))
+    try:
+        branch = _run_git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
+        st = _run_git(repo, ["status", "-s"])
+        return f"{repo.name} ({branch}): " + (st.replace("\n", "; ") if st else "clean")
+    except Exception as exc:
+        return f"git status failed: {exc}"
+
+
+def _tool_git_log(args: dict[str, Any]) -> str:
+    repo = _resolve_user_path(str(args.get("path") or str(Path(__file__).resolve().parent)))
+    count = max(1, min(int(args.get("count") or 5), 15))
+    try:
+        return _run_git(repo, ["log", f"-n{count}", "--oneline"]) or "No commits."
+    except Exception as exc:
+        return f"git log failed: {exc}"
+
+
+def _tool_github_repo_info(args: dict[str, Any]) -> str:
+    repo = str(args.get("repo") or "").strip().strip("/")
+    repo = re.sub(r"^https?://github\.com/", "", repo, flags=re.I)
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return "Provide repo as 'owner/name', e.g. 'arnet007/freedive'."
+    try:
+        r = httpx.get(
+            f"https://api.github.com/repos/{repo}",
+            headers={"User-Agent": "freedive-mcp", "Accept": "application/vnd.github+json"},
+            timeout=6.0,
+        )
+        r.raise_for_status()
+        d = r.json()
+        return (
+            f"{d.get('full_name')}: {d.get('description') or 'no description'} | "
+            f"stars={d.get('stargazers_count')} forks={d.get('forks_count')} "
+            f"issues={d.get('open_issues_count')} lang={d.get('language')} updated={str(d.get('updated_at', ''))[:10]}"
+        )
+    except Exception as exc:
+        return f"GitHub lookup failed: {exc}"
+
+
+def _tool_system_status(_args: dict[str, Any]) -> str:
+    ps = (
+        "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
+        "$os=Get-CimInstance Win32_OperatingSystem;"
+        "$ramUsed=[math]::Round(($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)/1MB,1);"
+        "$ramTot=[math]::Round($os.TotalVisibleMemorySize/1MB,1);"
+        "$d=Get-PSDrive C;"
+        "$free=[math]::Round($d.Free/1GB,1);"
+        "$bat=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1;"
+        "$bs=if($bat){\", Battery $($bat.EstimatedChargeRemaining)%\"}else{''};"
+        "Write-Output \"CPU $([math]::Round($cpu))% | RAM ${ramUsed}/${ramTot} GB | C: ${free} GB free${bs}\""
+    )
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps],
+            text=True,
+            timeout=6,
+            creationflags=flags,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception as exc:
+        return f"System status failed: {exc}"
+
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "fs_list",
+        "description": "List recent files in a user directory (shortcuts: downloads, desktop, documents, home, projects).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Folder path or shortcut like 'downloads' or 'desktop'."},
+                "limit": {"type": "integer", "description": "Max entries to return (default 15)."},
+            },
+        },
+        "fn": _tool_fs_list,
+    },
+    {
+        "name": "fs_read",
+        "description": "Read the text contents of a local file inside the user's home directory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Full path to file inside user directory."},
+                "max_chars": {"type": "integer", "description": "Max characters to read."},
+            },
+            "required": ["path"],
+        },
+        "fn": _tool_fs_read,
+    },
+    {
+        "name": "fs_search",
+        "description": "Search filenames inside a user folder (e.g., find a PDF or image in Downloads).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Substring to match in filenames."},
+                "path": {"type": "string", "description": "Folder shortcut or path (default 'downloads')."},
+            },
+            "required": ["query"],
+        },
+        "fn": _tool_fs_search,
+    },
+    {
+        "name": "web_search",
+        "description": "Search the live web for current facts, news, documentation, prices, or answers without opening Chrome.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Web search query."},
+                "max_results": {"type": "integer", "description": "Number of results (1-6)."},
+            },
+            "required": ["query"],
+        },
+        "fn": _tool_web_search,
+    },
+    {
+        "name": "git_status",
+        "description": "Check branch and modified files in a local git repo (defaults to freefall-tray).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Path to git repository."}},
+        },
+        "fn": _tool_git_status,
+    },
+    {
+        "name": "git_log",
+        "description": "Show recent commits in a local git repo (defaults to freefall-tray).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to git repository."},
+                "count": {"type": "integer", "description": "Number of commits (default 5)."},
+            },
+        },
+        "fn": _tool_git_log,
+    },
+    {
+        "name": "github_repo_info",
+        "description": "Fetch live public GitHub repository metadata (stars, forks, open issues, description, language).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"repo": {"type": "string", "description": "Repository in 'owner/name' format or GitHub URL."}},
+            "required": ["repo"],
+        },
+        "fn": _tool_github_repo_info,
+    },
+    {
+        "name": "system_status",
+        "description": "Get live Windows CPU, RAM, C: free disk space, and battery percentage.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "fn": _tool_system_status,
+    },
+]
+
+_TOOL_MAP = {t["name"]: t["fn"] for t in TOOLS}
+
+
+def _reply(msg_id: Any, result: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _reply_error(msg_id: Any, code: int, message: str) -> None:
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> int:
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        method = msg.get("method")
+        msg_id = msg.get("id")
+        params = msg.get("params") or {}
+
+        if method == "initialize":
+            _reply(
+                msg_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "freedive-core", "version": "1.0.0"},
+                },
+            )
+        elif method == "notifications/initialized":
+            continue
+        elif method == "tools/list":
+            clean_tools = [
+                {"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"]}
+                for t in TOOLS
+            ]
+            _reply(msg_id, {"tools": clean_tools})
+        elif method == "tools/call":
+            name = str(params.get("name") or "")
+            fn = _TOOL_MAP.get(name)
+            if fn is None:
+                _reply_error(msg_id, -32601, f"Unknown tool: {name}")
+                continue
+            try:
+                out = fn(params.get("arguments") or {})
+                _reply(msg_id, {"content": [{"type": "text", "text": str(out)}]})
+            except Exception as exc:
+                _reply(msg_id, {"content": [{"type": "text", "text": f"Tool error: {exc}"}], "isError": True})
+        elif msg_id is not None:
+            _reply_error(msg_id, -32601, f"Unsupported method: {method}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

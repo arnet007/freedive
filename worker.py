@@ -95,6 +95,8 @@ class PersistentWorker:
         self._memory = MemoryStore()
         self._skills = SkillRegistry()
         self._mcp = MCPManager()
+        with contextlib.suppress(Exception):
+            self._mcp.reload()
         self._router = SmartRouter(self._memory, self._skills, self._mcp, enabled=True)
 
     @staticmethod

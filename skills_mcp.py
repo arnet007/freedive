@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -163,9 +165,14 @@ class _MCPStdioSession:
             return
         full_env = os.environ.copy()
         full_env.update({str(k): str(v) for k, v in self.env.items()})
+        cmd = self.command
+        if sys.platform == "win32":
+            resolved = shutil.which(cmd) or shutil.which(cmd + ".cmd")
+            if resolved:
+                cmd = resolved
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
-            [self.command, *self.args],
+            [cmd, *self.args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -287,12 +294,59 @@ class MCPManager:
         self.ensure_template()
 
     def ensure_template(self) -> None:
+        builtin = Path(__file__).resolve().parent / "mcp_builtin.py"
+        default_cfg = {
+            "mcpServers": {
+                "freedive-core": {
+                    "command": sys.executable,
+                    "args": [str(builtin)],
+                    "env": {},
+                }
+            }
+        }
         if not self.config_path.exists():
             try:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
-                self.config_path.write_text('{\n  "mcpServers": {}\n}\n', encoding="utf-8")
+                self.config_path.write_text(json.dumps(default_cfg, indent=2) + "\n", encoding="utf-8")
             except OSError:
                 pass
+            return
+        # Upgrade empty starter template created before built-in MCP server existed
+        try:
+            raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("mcpServers") == {}:
+                self.config_path.write_text(json.dumps(default_cfg, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    def tool_specs(self) -> list[dict[str, Any]]:
+        """Export all discovered MCP tools as OpenAI-compatible function-calling schemas."""
+        specs: list[dict[str, Any]] = []
+        for t in self.tools:
+            safe_srv = re.sub(r"[^a-zA-Z0-9_-]", "_", t.server)
+            safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", t.name)
+            fn_name = f"mcp__{safe_srv}__{safe_name}"[:64]
+            schema = t.input_schema if isinstance(t.input_schema, dict) and t.input_schema else {"type": "object", "properties": {}}
+            specs.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": fn_name,
+                        "description": f"[{t.server}] {t.description}"[:400],
+                        "parameters": schema,
+                    },
+                }
+            )
+        return specs
+
+    def call_by_fullname(self, fn_name: str, arguments: dict[str, Any] | None = None) -> tuple[str, str]:
+        """Resolve an OpenAI tool-call name 'mcp__srv__tool' back to (label, output)."""
+        for t in self.tools:
+            safe_srv = re.sub(r"[^a-zA-Z0-9_-]", "_", t.server)
+            safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", t.name)
+            if f"mcp__{safe_srv}__{safe_name}"[:64] == fn_name:
+                return f"{t.server}.{t.name}", self.call(t.server, t.name, arguments)
+        raise KeyError(f"Unknown MCP tool function: {fn_name}")
 
     def reload(self) -> tuple[int, int]:
         self.close()

@@ -151,8 +151,9 @@ class FreefallTrayApp:
         def _job() -> None:
             s_cnt = self.skills.reload()
             srv_cnt, tool_cnt = self.mcp.reload()
+            msg = f"Reloaded: {s_cnt} skills, {srv_cnt} MCP server(s), {tool_cnt} tools"
+            _log_app("mcp", msg)
             if notify:
-                msg = f"Reloaded: {s_cnt} skills, {srv_cnt} MCP server(s), {tool_cnt} tools"
                 self.runner_events.put(RunnerEvent("detail", msg))
 
         threading.Thread(target=_job, daemon=True).start()

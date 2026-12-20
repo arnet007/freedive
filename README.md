@@ -59,9 +59,10 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Persistent memory & approval store** ([`memory_store.py`](memory_store.py)): SQLite database at `%USERPROFILE%\.freefall\memory.sqlite`:
   * Say or type *"remember that ..."*, *"forget ..."*, or *"what do you remember?"* — relevant memories are automatically attached to future GUI and local prompts.
   * Clicking **Always** (or pressing **`Alt+A`**) on a confirmation stores a canonical rule (never wildcarding unrestricted clicks or arbitrary `type` commands) so safe repeated actions auto-approve. Manage rules in tray → **Assistant → Clear Always-Allow Rules**.
-* **Skills catalog & MCP stdio bridge** ([`skills_mcp.py`](skills_mcp.py)):
-  * Markdown skills (`agentskills.io`-style frontmatter) live in `%USERPROFILE%\.freefall\skills\` (auto-seeds `set-wallpaper.md`, `find-download.md`, `system-status.md`).
-  * Pure-Python stdio JSON-RPC 2.0 MCP client configured via `%USERPROFILE%\.freefall\mcp_servers.json` (connect OpenJarvis or any external MCP server, then invoke `mcp <server> <tool> {json}`). Reload live from tray → **Assistant → Reload Skills & MCP**.
+* **Built-in MCP server & natural-language tool calling** ([`skills_mcp.py`](skills_mcp.py), [`mcp_builtin.py`](mcp_builtin.py), [`router.py`](router.py)):
+  * Auto-seeds `freedive-core` in `%USERPROFILE%\.freefall\mcp_servers.json` with 8 zero-API-key tools: `fs_list`, `fs_read`, `fs_search`, `web_search` (DuckDuckGo), `git_status`, `git_log`, `github_repo_info`, and `system_status`.
+  * `SmartRouter` automatically exposes **all** connected MCP tools (including any external server you add, such as OpenJarvis or `@modelcontextprotocol/server-filesystem`) to OpenRouter tool calling (`google/gemini-3.5-flash-lite`), so you can ask in plain English (*"what files are in my Downloads?"*, *"how many stars does walidboulanouar/freefall have?"*, *"search the web for ..."*) without typing `mcp <server> <tool> {json}`.
+  * Explicit `mcp <server> <tool> {json}` still works, and `npx` auto-resolves to `npx.cmd` on Windows. Reload live from tray → **Assistant → Reload Skills & MCP**.
 
 ---
 
@@ -80,6 +81,7 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
+| `mcp_builtin.py` | Built-in zero-key MCP server (filesystem, web search, git/GitHub, system status) |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
 | `ripple.py` | Capture-excluded, click-through pointer ripple overlay |
