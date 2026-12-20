@@ -28,7 +28,6 @@ from skills_mcp import MCPManager, SkillRegistry, mcp_config_path, skills_dir  #
 from startup import is_startup_enabled, set_startup_enabled  # noqa: E402
 from tray_icon import Win32TrayIcon  # noqa: E402
 from tts import Speaker, kokoro_available  # noqa: E402
-from web_ui import WebUIServer  # noqa: E402
 
 MODES: tuple[RunMode, ...] = ("live_noconfirm", "live_confirm", "dry_run")
 
@@ -116,35 +115,10 @@ class FreefallTrayApp:
             self.orb.show()
         self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
         self.tray.start()
-        self.web_ui = WebUIServer(
-            get_snapshot=self._web_snapshot,
-            on_send=lambda txt: self.tray_actions.put(("web_send", txt)),
-            on_action=lambda act, arg: self.tray_actions.put((act, arg)),
-            on_confirm=lambda dec: self.tray_actions.put(("confirm_hotkey", dec)),
-        )
-        self.web_ui.start()
         self._refresh_balance_async()
         self._reload_skills_mcp_async(notify=False)
         self._refresh_ui()
         self.root.after(60, self._poll)
-
-    def _web_snapshot(self) -> dict:
-        return {
-            "state": self._state,
-            "detail": self._detail,
-            "mode": self.runner.mode,
-            "listening": self.runner.continuous_voice,
-            "balance": self._balance_text,
-            "profile": self._active_profile,
-            "summary": self._assistant_summary(),
-            "router_on": self.router.enabled,
-            "kokoro_on": self.speaker.engine_pref != "sapi",
-            "tts_on": self.speaker.enabled,
-            "draw_on": self.overlay.enabled,
-            "ripple_on": self.ripple.enabled,
-            "compact_orb": bool(self._prefs.get("compact_orb", True)),
-            "confirm_text": self._pending_confirm_text if self._confirm_pending else "",
-        }
 
     def _assistant_summary(self) -> str:
         m_cnt = len(self.memory.list_memories(limit=200))
@@ -180,8 +154,6 @@ class FreefallTrayApp:
         )
         self.orb.set_state(self._state)
         self.tray.update(self._state)
-        if hasattr(self, "web_ui"):
-            self.web_ui.push_snapshot()
 
     def _on_send_text(self, text: str) -> None:
         self._state = "thinking"
@@ -370,8 +342,6 @@ class FreefallTrayApp:
 
     def _quit(self) -> None:
         self._clear_confirm_ui()
-        if hasattr(self, "web_ui"):
-            self.web_ui.stop()
         self.mcp.close()
         self.orb.close()
         self.overlay.close()
@@ -385,10 +355,6 @@ class FreefallTrayApp:
             action, arg = self.tray_actions.get_nowait()
             if action == "toggle_popup":
                 self.popup.toggle()
-            elif action == "open_hud":
-                self.web_ui.open_window()
-            elif action == "web_send":
-                self._on_send_text(arg)
             elif action == "toggle_mic":
                 self._on_toggle_mic()
             elif action == "ptt_once":
@@ -458,12 +424,10 @@ class FreefallTrayApp:
             elif ev.kind == "heard":
                 self._detail = f'Heard: "{ev.text}"'
                 self.popup.add_history(f'Heard: "{ev.text}"')
-                self.web_ui.push_log("user", ev.text, "voice")
             elif ev.kind == "say":
                 self._detail = ev.text
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
                 self.overlay.show_caption(ev.text)
-                self.web_ui.push_log("reply", ev.text, "voice", speak=True)
                 self.speaker.say(ev.text)
             elif ev.kind == "ink":
                 try:
@@ -482,7 +446,6 @@ class FreefallTrayApp:
                 src = ev.extra or "local"
                 self._detail = ev.text
                 self.popup.add_history(f"[{src}] {ev.text}")
-                self.web_ui.push_log("reply", ev.text, src, speak=True)
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
                 self.overlay.show_caption(ev.text)
                 self.speaker.say(ev.text)
@@ -515,13 +478,11 @@ class FreefallTrayApp:
                 self._state = "listening" if self.runner.continuous_voice else "idle"
                 self._detail = f"Done: {ev.text}"
                 self.popup.add_history(f"✓ {ev.text}")
-                self.web_ui.push_log("reply", ev.text, "done")
             elif ev.kind == "error":
                 self._clear_confirm_ui()
                 self._state = "error"
                 self._detail = ev.text
                 self.popup.add_history(f"✗ {ev.text}")
-                self.web_ui.push_log("reply", ev.text, "error")
             self._refresh_ui()
 
         self.root.after(60, self._poll)
@@ -535,10 +496,7 @@ def main() -> int:
     if mutex is None:
         return 0
     start_listening = "--listen" in sys.argv[1:]
-    open_hud = "--hud" in sys.argv[1:] or "--gui" in sys.argv[1:]
     app = FreefallTrayApp(start_listening=start_listening)
-    if open_hud:
-        app.root.after(250, app.web_ui.open_window)
     app.run()
     return 0
 

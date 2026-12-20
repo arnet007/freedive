@@ -48,7 +48,6 @@ ID_OPEN_SKILLS = 1025
 ID_EDIT_MCP = 1026
 ID_CLEAR_APPROVALS = 1027
 ID_ASSISTANT_INFO = 1028
-ID_OPEN_HUD = 1029
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -219,7 +218,6 @@ class Win32TrayIcon:
     def _show_menu(self) -> None:
         _, listening, mode, tts_on = self.get_state()
         menu = win32gui.CreatePopupMenu()
-        win32gui.AppendMenu(menu, win32con.MF_STRING, ID_OPEN_HUD, "Open Neural HUD (GUI)")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SHOW_HIDE, "Show / Hide Popup (Ctrl+Alt+Space)")
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_PTT_ONCE, "Talk Once - Push-to-Talk (Ctrl+Alt+P)")
         mic_label = "Stop Continuous Mic (Ctrl+Alt+M)" if listening else "Start Continuous Mic (Ctrl+Alt+M)"
@@ -305,9 +303,7 @@ class Win32TrayIcon:
         win32gui.PostMessage(self._hwnd, win32con.WM_NULL, 0, 0)
         win32gui.DestroyMenu(menu)
 
-        if cmd == ID_OPEN_HUD:
-            self.actions.put(("open_hud", ""))
-        elif cmd == ID_SHOW_HIDE:
+        if cmd == ID_SHOW_HIDE:
             self.actions.put(("toggle_popup", ""))
         elif cmd == ID_TOGGLE_MIC:
             self.actions.put(("toggle_mic", ""))

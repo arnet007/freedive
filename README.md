@@ -47,8 +47,9 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Action History & Quick Action macros** ([`popup.py`](popup.py)): Collapsible recent-actions drawer (`▾`) with **Open Log** / **Runs** buttons plus 1-click quick action pills (`New Tab`, `Close Tab`, `Desktop`, `Set Wallpaper`; customizable via `%USERPROFILE%\.freefall\macros.json`).
 * **Start with Windows** ([`startup.py`](startup.py)): Creates/removes `Freedive.lnk` in your Windows Startup folder directly from the tray menu.
 
-### 8. Skydive-Inspired Compact Orb, Screen Drawings & Inline Confirm Tooltip (`orb.py`, `overlay.py`)
-* **Top-center compact pulsing orb** ([`orb.py`](orb.py)): Always-on-top, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`), draggable translucent orb with a compact status pill underneath (`Idle`, `Listening`, `Working`, `Confirm`, `Error`) and quick stop (`■`) / PTT (`●`) dot. Click the orb or press `Ctrl+Alt+Space` to toggle the full popup card. UI toggles (`Compact Orb Mode`, `Show Screen Drawings`, `Show Click Ripple`) and orb position persist in `%USERPROFILE%\.freefall\ui.json`.
+### 8. Skydive-Inspired 3D Plasma Orb, Pill Bar, Screen Drawings & Inline Confirm Tooltip (`orb.py`, `popup.py`, `overlay.py`)
+* **Top-center 3D plasma filament orb** ([`orb.py`](orb.py)): Always-on-top, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`), draggable native Win32 layered window (`UpdateLayeredWindow` with per-pixel alpha) rendering swirling neon magenta/violet/cyan 3D plasma filaments, radial bloom aura, and a frosted status pill (`Idle`, `Listening`, `Thinking`, `Working`, `Confirm`, `Error`). Click the orb (or press `Ctrl+Alt+Space`) to toggle the **"Ask Anything...."** pill bar; UI preferences and dragged orb position persist in `%USERPROFILE%\.freefall\ui.json`.
+* **"Ask Anything...." glowing pill bar** ([`popup.py`](popup.py)): Native rounded cyan→obsidian→violet gradient pill with a glowing cyan upward chevron button that expands an upward drawer (mode pill, mic toggle, Log/Runs, quick macros, action history, and `Allow`/`Always`/`Deny` confirm strip).
 * **Transparent `ink.draw` screen overlay & floating captions** ([`overlay.py`](overlay.py)): Full-screen click-through, capture-excluded canvas rendering `circle`, `rect`, `arrow`, `label`, `step`, `answer`, and `clear` events from both standard dispatch and Gemini Live, plus borderless floating `say` captions directly below the top orb (`Show Screen Drawings` toggle in tray menu).
 * **Inline target-anchored confirmation tooltip** ([`overlay.py`](overlay.py), [`tray_icon.py`](tray_icon.py)): Sleek clickable black pill anchored beside the target `(x, y)` coordinates (or centered below the top orb for keyboard shortcuts). Registers temporary one-shot global hotkeys **`Alt+Y`** (`Allow`), **`Alt+A`** (`Always`), and **`Alt+N`** (`Deny`) **only while a confirmation is pending**, then unregisters them immediately afterward.
 
@@ -61,10 +62,6 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Skills catalog & MCP stdio bridge** ([`skills_mcp.py`](skills_mcp.py)):
   * Markdown skills (`agentskills.io`-style frontmatter) live in `%USERPROFILE%\.freefall\skills\` (auto-seeds `set-wallpaper.md`, `find-download.md`, `system-status.md`).
   * Pure-Python stdio JSON-RPC 2.0 MCP client configured via `%USERPROFILE%\.freefall\mcp_servers.json` (connect OpenJarvis or any external MCP server, then invoke `mcp <server> <tool> {json}`). Reload live from tray → **Assistant → Reload Skills & MCP**.
-
-### 10. Neural HUD Desktop GUI (`web_ui.py`, `web/index.html`)
-* Full Skydive-style obsidian/violet/cyan Neural HUD with 3D animated plasma filament orb, glowing command pill bar, quick action chips, slide-over Session Log drawer, live `LIVE+ASK` confirmation banner (`Allow`/`Always`/`Deny`), and Core & Controls modal (profile switcher, balance, router/TTS/overlay toggles, skills/MCP reload).
-* Served strictly on `127.0.0.1` via Python stdlib HTTP + Server-Sent Events (SSE) with zero extra dependencies; launches in a chromeless Edge/Chrome `--app=` window from tray → **Open Neural HUD (GUI)** or `app.py --gui`.
 
 ---
 
@@ -83,8 +80,6 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `web_ui.py` | Loopback `127.0.0.1` HTTP + SSE server and `--app=` launcher for the Neural HUD |
-| `web/index.html` | Skydive-style Neural HUD with 3D plasma orb, glowing pill bar, and live Session Log |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
 | `ripple.py` | Capture-excluded, click-through pointer ripple overlay |
