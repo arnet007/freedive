@@ -121,6 +121,37 @@ def _make_chevron_btn(size: int = 44) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def _make_mic_btn(size: int = 36, *, active: bool = False) -> Image.Image:
+    """Render a crisp anti-aliased microphone button matching the Skydive SVG icon."""
+    scale = 2
+    S = size * scale
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pad = 2 * scale
+    if active:
+        d.ellipse((pad, pad, S - pad, S - pad), fill=(11, 52, 66, 235), outline=(0, 240, 255, 220), width=3)
+    else:
+        d.ellipse((pad, pad, S - pad, S - pad), fill=(26, 22, 46, 220), outline=(120, 130, 165, 135), width=2)
+
+    fg = (0, 240, 255, 255) if active else (226, 232, 240, 240)
+    glyph = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glyph)
+    cx, cy = S // 2, S // 2
+    # Mic capsule
+    gd.rounded_rectangle((cx - 7, cy - 17, cx + 7, cy + 3), radius=7, outline=fg, width=4)
+    # U-cradle arc
+    gd.arc((cx - 14, cy - 10, cx + 14, cy + 12), start=0, end=180, fill=fg, width=4)
+    # Stem & base
+    gd.line((cx, cy + 12, cx, cy + 20), fill=fg, width=4)
+    gd.line((cx - 8, cy + 20, cx + 8, cy + 20), fill=fg, width=4)
+
+    if active:
+        bloom = glyph.filter(ImageFilter.GaussianBlur(radius=3.5))
+        img = Image.alpha_composite(img, bloom)
+    img = Image.alpha_composite(img, glyph)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 class SPI_WORKAREA(ctypes.Structure):
     _fields_ = [
         ("left", wintypes.LONG),
@@ -384,21 +415,10 @@ class FloatingPopup:
         self.entry.bind("<Escape>", lambda _e: self.hide())
         self.pill_canvas.create_window(66, PILL_H // 2, window=self.entry, anchor="w", width=376, height=34)
 
-        self.ptt_btn = tk.Button(
-            self.pill_canvas,
-            text="●",
-            bg="#17102B",
-            fg=ACCENT,
-            activebackground="#231942",
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            width=3,
-            font=("Segoe UI Symbol", 11),
-            cursor="hand2",
-            command=self._handle_ptt_once,
-        )
-        self.pill_canvas.create_window(PILL_W - 68, PILL_H // 2, window=self.ptt_btn, anchor="center", width=32, height=32)
+        self._mic_idle_photo = ImageTk.PhotoImage(_make_mic_btn(36, active=False))
+        self._mic_active_photo = ImageTk.PhotoImage(_make_mic_btn(36, active=True))
+        self._mic_btn_id = self.pill_canvas.create_image(PILL_W - 72, PILL_H // 2, anchor="center", image=self._mic_idle_photo)
+        self.pill_canvas.tag_bind(self._mic_btn_id, "<Button-1>", lambda _e: self._handle_ptt_once())
 
         self.action_btn = tk.Button(
             self.pill_canvas,
@@ -555,13 +575,13 @@ class FloatingPopup:
         self._apply_window_styles()
 
     def _start_drag(self, event: tk.Event) -> None:
-        # Ignore click right on the chevron button so clicking expands drawer cleanly
-        if event.widget is self.pill_canvas and event.x <= 58:
+        # Ignore clicks on chevron / mic buttons so they trigger cleanly
+        if event.widget is self.pill_canvas and (event.x <= 58 or event.x >= PILL_W - 94):
             return
         self._drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
     def _on_drag(self, event: tk.Event) -> None:
-        if event.widget is self.pill_canvas and event.x <= 58:
+        if event.widget is self.pill_canvas and (event.x <= 58 or event.x >= PILL_W - 94):
             return
         dx, dy = self._drag_offset
         self.root.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
@@ -637,12 +657,15 @@ class FloatingPopup:
         }
         self.status_lbl.config(text=f"Freedive  •  {title_map.get(state, state.title())}")
 
+        mic_active = listening or state == "listening"
         if listening:
             self.mic_btn.config(text="Mic On", bg="#0B2E36", fg=ACCENT)
-            self.ptt_btn.config(fg=ACCENT, bg="#0B2E36")
         else:
             self.mic_btn.config(text="Mic Off", bg=SURFACE, fg=TEXT)
-            self.ptt_btn.config(fg=ACCENT if state == "listening" else "#CBD5E1", bg="#17102B")
+        self.pill_canvas.itemconfig(
+            self._mic_btn_id,
+            image=self._mic_active_photo if mic_active else self._mic_idle_photo,
+        )
 
         label, bg = MODE_LABELS[mode]
         fg = ACCENT if mode == "live_noconfirm" else (AMBER if mode == "live_confirm" else TEXT)
