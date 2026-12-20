@@ -56,16 +56,21 @@ def _load_macros() -> list[tuple[str, str]]:
     return list(DEFAULT_MACROS)
 
 
-def _make_pill_bg(width: int = PILL_W, height: int = PILL_H) -> Image.Image:
-    """Render Skydive's cyan -> obsidian -> violet glowing pill bar backdrop."""
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-    nx = xx / max(1, width - 1)
-    ny = yy / max(1, height - 1)
+def _make_pill_bg(width: int = PILL_W, height: int = PILL_H, *, pad: int = 0) -> Image.Image:
+    """Render 4x supersampled anti-aliased Skydive cyan -> obsidian -> violet pill backdrop."""
+    ss = 2
+    W, H = width * ss, height * ss
+    P = pad * ss
+    iw, ih = W + 2 * P, H + 2 * P
 
-    # Base horizontal gradient: #071921 -> #090717 -> #16092b
-    left_c = np.array((7.0, 25.0, 33.0), dtype=np.float32)
-    mid_c = np.array((9.0, 7.0, 23.0), dtype=np.float32)
-    right_c = np.array((22.0, 9.0, 43.0), dtype=np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    nx = xx / max(1, W - 1)
+    ny = yy / max(1, H - 1)
+
+    # Smooth horizontal gradient blending seamlessly through entry center (#0B1020)
+    left_c = np.array((7.0, 26.0, 36.0), dtype=np.float32)
+    mid_c = np.array((11.0, 16.0, 32.0), dtype=np.float32)
+    right_c = np.array((24.0, 10.0, 46.0), dtype=np.float32)
     t = nx[..., None]
     base = np.where(
         t < 0.5,
@@ -73,25 +78,122 @@ def _make_pill_bg(width: int = PILL_W, height: int = PILL_H) -> Image.Image:
         mid_c + (right_c - mid_c) * ((t - 0.5) * 2.0),
     )
 
-    # Cyan radial bloom at left (22%, 38%)
-    d_cyan = np.sqrt(((nx - 0.22) * 1.9) ** 2 + ((ny - 0.38) * 1.1) ** 2)
-    cyan_w = np.clip(1.0 - d_cyan / 0.68, 0.0, 1.0) ** 2.1
-    base += cyan_w[..., None] * np.array((0.0, 175.0, 205.0), dtype=np.float32) * 0.52
+    # Soft radial cyan bloom at left and violet bloom at right (edge-biased so entry center stays clean)
+    d_cyan = np.sqrt(((nx - 0.16) * 2.0) ** 2 + ((ny - 0.35) * 1.15) ** 2)
+    cyan_w = np.clip(1.0 - d_cyan / 0.62, 0.0, 1.0) ** 2.1
+    base += cyan_w[..., None] * np.array((0.0, 185.0, 215.0), dtype=np.float32) * 0.48
 
-    # Violet radial bloom at right (82%, 62%)
-    d_vio = np.sqrt(((nx - 0.82) * 1.9) ** 2 + ((ny - 0.62) * 1.1) ** 2)
-    vio_w = np.clip(1.0 - d_vio / 0.72, 0.0, 1.0) ** 2.0
+    d_vio = np.sqrt(((nx - 0.85) * 2.0) ** 2 + ((ny - 0.60) * 1.15) ** 2)
+    vio_w = np.clip(1.0 - d_vio / 0.66, 0.0, 1.0) ** 2.0
     base += vio_w[..., None] * np.array((124.0, 58.0, 237.0), dtype=np.float32) * 0.56
 
     rgb = np.clip(base, 0, 255).astype(np.uint8)
-    img = Image.fromarray(rgb, mode="RGB").convert("RGBA")
+    pill = Image.fromarray(rgb, mode="RGB").convert("RGBA")
 
-    # Crisp metallic pill outer border
-    draw = ImageDraw.Draw(img)
-    r = height // 2
-    draw.rounded_rectangle((1, 1, width - 2, height - 2), radius=r, outline=(120, 130, 160, 150), width=2)
-    draw.rounded_rectangle((3, 3, width - 4, height - 4), radius=r - 2, outline=(0, 240, 255, 60), width=1)
-    return img
+    # Anti-aliased capsule mask
+    r = H // 2
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, W - 1, H - 1), radius=r, fill=255)
+    pill.putalpha(mask)
+
+    # Crisp metallic pill outer bevel + subtle cyan/violet inner sheen
+    draw = ImageDraw.Draw(pill)
+    draw.rounded_rectangle((1, 1, W - 2, H - 2), radius=r, outline=(130, 140, 175, 190), width=3)
+    draw.rounded_rectangle((4, 4, W - 5, H - 5), radius=r - 3, outline=(0, 240, 255, 75), width=2)
+
+    if pad > 0:
+        canvas = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+        glow = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.rounded_rectangle((P, P, P + W // 2, P + H - 1), radius=r, fill=(0, 210, 255, 85))
+        gd.rounded_rectangle((P + W // 2, P, P + W - 1, P + H - 1), radius=r, fill=(139, 92, 246, 95))
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=pad * 0.75))
+        canvas = Image.alpha_composite(canvas, glow)
+        canvas.alpha_composite(pill, (P, P))
+        return canvas.resize((width + 2 * pad, height + 2 * pad), Image.Resampling.LANCZOS)
+
+    return pill.resize((width, height), Image.Resampling.LANCZOS)
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_ubyte),
+        ("BlendFlags", ctypes.c_ubyte),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", ctypes.c_ubyte),
+    ]
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+def _blit_layered_rgba(hwnd: int, img: Image.Image, x: int, y: int, *, alpha_mult: int = 255) -> None:
+    if not hwnd:
+        return
+    w, h = img.size
+    arr = np.asarray(img, dtype=np.uint8)
+    a = arr[..., 3].astype(np.float32) / 255.0
+    bgra = np.empty_like(arr)
+    bgra[..., 0] = np.clip(arr[..., 2].astype(np.float32) * a, 0, 255).astype(np.uint8)
+    bgra[..., 1] = np.clip(arr[..., 1].astype(np.float32) * a, 0, 255).astype(np.uint8)
+    bgra[..., 2] = np.clip(arr[..., 0].astype(np.float32) * a, 0, 255).astype(np.uint8)
+    bgra[..., 3] = arr[..., 3]
+    raw = bgra.tobytes()
+
+    u32 = ctypes.windll.user32
+    g32 = ctypes.windll.gdi32
+    hdc_screen = u32.GetDC(0)
+    hdc_mem = g32.CreateCompatibleDC(hdc_screen)
+
+    bmi = _BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+    bmi.biWidth = w
+    bmi.biHeight = -h
+    bmi.biPlanes = 1
+    bmi.biBitCount = 32
+    bmi.biCompression = 0
+
+    bits = ctypes.c_void_p()
+    hbm = g32.CreateDIBSection(hdc_mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+    if not hbm:
+        g32.DeleteDC(hdc_mem)
+        u32.ReleaseDC(0, hdc_screen)
+        return
+
+    old_bm = g32.SelectObject(hdc_mem, hbm)
+    ctypes.memmove(bits, raw, len(raw))
+
+    pt_dst = _POINT(int(x), int(y))
+    sz = _SIZE(w, h)
+    pt_src = _POINT(0, 0)
+    blend = _BLENDFUNCTION(0, 0, int(alpha_mult), 1)
+    u32.UpdateLayeredWindow(hwnd, hdc_screen, ctypes.byref(pt_dst), ctypes.byref(sz), hdc_mem, ctypes.byref(pt_src), 0, ctypes.byref(blend), 2)
+
+    g32.SelectObject(hdc_mem, old_bm)
+    g32.DeleteObject(hbm)
+    g32.DeleteDC(hdc_mem)
+    u32.ReleaseDC(0, hdc_screen)
 
 
 def _make_chevron_btn(size: int = 44) -> Image.Image:
@@ -202,7 +304,19 @@ class FloatingPopup:
         self.root.title("Freedive")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg=BG)
+        self.root.attributes("-transparentcolor", "#010203")
+        self.root.configure(bg="#010203")
+
+        # Smooth 32-bit per-pixel alpha layered backdrop window for silky pill edges & neon outer glow
+        self._bg_pad = 10
+        self._bg_img = _make_pill_bg(PILL_W, PILL_H, pad=self._bg_pad)
+        self._bg_win = tk.Toplevel(self.root)
+        self._bg_win.withdraw()
+        self._bg_win.overrideredirect(True)
+        self._bg_win.attributes("-topmost", True)
+        self._bg_win.bind("<ButtonPress-1>", self._start_drag)
+        self._bg_win.bind("<B1-Motion>", self._on_drag)
+        self._bg_hwnd = 0
 
         # Upward-expanding drawer (hidden when collapsed for pure Skydive pill look)
         self.drawer_frame = tk.Frame(self.root, bg=BG, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
@@ -388,20 +502,18 @@ class FloatingPopup:
             command=lambda: self._answer_confirm(False),
         ).pack(side="right")
 
-        # Signature Skydive 'Ask Anything....' glowing pill bar
-        self.pill_canvas = tk.Canvas(self.root, width=PILL_W, height=PILL_H, bg=BG, highlightthickness=0)
+        # Signature Skydive 'Ask Anything....' glowing pill bar (transparent canvas over layered RGBA capsule)
+        self.pill_canvas = tk.Canvas(self.root, width=PILL_W, height=PILL_H, bg="#010203", highlightthickness=0)
         self.pill_canvas.pack(side="bottom", fill="x")
 
-        self._pill_photo = ImageTk.PhotoImage(_make_pill_bg(PILL_W, PILL_H))
-        self.pill_canvas.create_image(0, 0, anchor="nw", image=self._pill_photo)
-
+        # Draw crisp button glyphs composited cleanly onto the layered pill artwork below
         self._chevron_photo = ImageTk.PhotoImage(_make_chevron_btn(44))
         self._chevron_id = self.pill_canvas.create_image(10, 9, anchor="nw", image=self._chevron_photo)
         self.pill_canvas.tag_bind(self._chevron_id, "<Button-1>", lambda _e: self._toggle_drawer())
 
         self.entry = tk.Entry(
             self.pill_canvas,
-            bg="#0D1020",
+            bg="#0B1020",
             fg="#CBD5E1",
             insertbackground=ACCENT,
             relief="flat",
@@ -413,7 +525,7 @@ class FloatingPopup:
         self.entry.bind("<FocusOut>", self._restore_placeholder)
         self.entry.bind("<Return>", self._submit_entry)
         self.entry.bind("<Escape>", lambda _e: self.hide())
-        self.pill_canvas.create_window(66, PILL_H // 2, window=self.entry, anchor="w", width=376, height=34)
+        self.pill_canvas.create_window(66, PILL_H // 2, window=self.entry, anchor="w", width=368, height=34)
 
         self._mic_idle_photo = ImageTk.PhotoImage(_make_mic_btn(36, active=False))
         self._mic_active_photo = ImageTk.PhotoImage(_make_mic_btn(36, active=True))
@@ -490,20 +602,44 @@ class FloatingPopup:
         self._restore_app_focus()
         self.on_toggle_mic()
 
+    def _sync_bg_window(self) -> None:
+        if not self._bg_win.winfo_exists():
+            return
+        if not self._visible:
+            self._bg_win.withdraw()
+            return
+        self.root.update_idletasks()
+        bx = self.root.winfo_x() - self._bg_pad
+        by = self.root.winfo_y() + max(0, self.root.winfo_height() - PILL_H) - self._bg_pad
+        if not self._bg_hwnd:
+            self._bg_win.deiconify()
+            self._bg_win.update_idletasks()
+            u32 = ctypes.windll.user32
+            u32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+            u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+            u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+            u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+            self._bg_hwnd = u32.GetParent(self._bg_win.winfo_id()) or self._bg_win.winfo_id()
+            ex = u32.GetWindowLongPtrW(self._bg_hwnd, -20)
+            u32.SetWindowLongPtrW(self._bg_hwnd, -20, ex | 0x00080000 | 0x08000000 | 0x00000080)
+            u32.SetWindowDisplayAffinity(self._bg_hwnd, 0x00000011)
+        elif self._bg_win.state() != "normal":
+            self._bg_win.deiconify()
+        alpha_m = 132 if self._click_through else 255
+        _blit_layered_rgba(self._bg_hwnd, self._bg_img, bx, by, alpha_mult=alpha_m)
+        # Keep layered backdrop strictly right behind interactive controls
+        u32 = ctypes.windll.user32
+        u32.SetWindowPos(self._bg_hwnd, self._hwnd(), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
     def _apply_window_styles(self) -> None:
         hwnd = self._hwnd()
         u32 = ctypes.windll.user32
-        g32 = ctypes.windll.gdi32
         u32.SetWindowDisplayAffinity(hwnd, 0x00000011)  # WDA_EXCLUDEFROMCAPTURE
-        pref = ctypes.c_int(2)  # DWMWCP_ROUND
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
-        # Apply true rounded pill window region when collapsed so edges are sleek
-        w = self.root.winfo_width() or PILL_W
-        h = self.root.winfo_height() or PILL_H
-        r = PILL_H if (not self._drawer_open and not self._confirm_open) else 22
-        hrgn = g32.CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)
-        if hrgn:
-            u32.SetWindowRgn(hwnd, hrgn, True)
+        # No SetWindowRgn on the pill! The silky rounded capsule comes from _bg_win (UpdateLayeredWindow).
+        if self._drawer_open or self._confirm_open:
+            pref = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        self._sync_bg_window()
 
     def set_click_through(self, enabled: bool) -> None:
         if self._click_through == enabled:
@@ -526,6 +662,9 @@ class FloatingPopup:
             new_style = style & ~0x00000020
         u32.SetWindowLongPtrW(hwnd, -20, new_style)
         u32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+        if self._bg_hwnd:
+            bs = u32.GetWindowLongPtrW(self._bg_hwnd, -20)
+            u32.SetWindowLongPtrW(self._bg_hwnd, -20, (bs | 0x00000020) if enabled else (bs & ~0x00000020))
         self._apply_window_styles()
 
     def _position_bottom_center(self) -> None:
@@ -585,6 +724,7 @@ class FloatingPopup:
             return
         dx, dy = self._drag_offset
         self.root.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
+        self._sync_bg_window()
 
     def _submit_entry(self, _event: tk.Event | None = None) -> None:
         if self._has_placeholder:
@@ -626,6 +766,8 @@ class FloatingPopup:
     def hide(self) -> None:
         self.root.withdraw()
         self._visible = False
+        if self._bg_win.winfo_exists():
+            self._bg_win.withdraw()
 
     def toggle(self) -> None:
         if self._visible:
