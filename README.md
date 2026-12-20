@@ -62,6 +62,10 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * Markdown skills (`agentskills.io`-style frontmatter) live in `%USERPROFILE%\.freefall\skills\` (auto-seeds `set-wallpaper.md`, `find-download.md`, `system-status.md`).
   * Pure-Python stdio JSON-RPC 2.0 MCP client configured via `%USERPROFILE%\.freefall\mcp_servers.json` (connect OpenJarvis or any external MCP server, then invoke `mcp <server> <tool> {json}`). Reload live from tray → **Assistant → Reload Skills & MCP**.
 
+### 10. Neural HUD Desktop GUI (`web_ui.py`, `web/index.html`)
+* Full Skydive-style obsidian/violet/cyan Neural HUD with 3D animated plasma filament orb, glowing command pill bar, quick action chips, slide-over Session Log drawer, live `LIVE+ASK` confirmation banner (`Allow`/`Always`/`Deny`), and Core & Controls modal (profile switcher, balance, router/TTS/overlay toggles, skills/MCP reload).
+* Served strictly on `127.0.0.1` via Python stdlib HTTP + Server-Sent Events (SSE) with zero extra dependencies; launches in a chromeless Edge/Chrome `--app=` window from tray → **Open Neural HUD (GUI)** or `app.py --gui`.
+
 ---
 
 ## Launchers & Files
@@ -79,6 +83,8 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
+| `web_ui.py` | Loopback `127.0.0.1` HTTP + SSE server and `--app=` launcher for the Neural HUD |
+| `web/index.html` | Skydive-style Neural HUD with 3D plasma orb, glowing pill bar, and live Session Log |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |
 | `ripple.py` | Capture-excluded, click-through pointer ripple overlay |
