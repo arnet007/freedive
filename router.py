@@ -188,7 +188,8 @@ _NATURAL_MCP_CUES = re.compile(
     r"search\s+(?:the\s+)?web|look\s+up|latest\s+|news\s+|who\s+won|price\s+of|"
     r"downloads?|desktop|documents|find\s+(?:the\s+)?file|list\s+files|recent\s+files|read\s+file|"
     r"git\s+(?:status|log|commits?)|github|stars?\s+on|open\s+issues|repo|"
-    r"system\s+status|cpu|ram|battery|disk"
+    r"system\s+status|cpu|ram|battery|disk|"
+    r"(?:latest|newest|downloaded|last)\s+(?:image|picture|photo|wallpaper)"
     r")\b",
     re.I,
 )
@@ -207,8 +208,9 @@ def _ask_openrouter_with_mcp(
     sys_msg = (
         "You are Freedive, a concise desktop voice assistant. "
         "Use the provided MCP tools whenever helpful to inspect files, search the web, "
-        "check git/GitHub, or read system status. "
-        "Answer in 1 to 2 crisp, natural sentences with no emojis or markdown, suitable for speaking aloud."
+        "check git/GitHub, set a local/downloaded image as wallpaper, or read system status. "
+        "Answer in 1 to 2 crisp, natural sentences with no emojis or markdown, suitable for speaking aloud. "
+        "Shorten long random hex strings in filenames when speaking."
     )
     if memory_ctx:
         sys_msg += f" {memory_ctx}"
@@ -434,14 +436,22 @@ class SmartRouter:
         wants_mcp = bool(self.mcp.tools) and bool(_NATURAL_MCP_CUES.search(clean))
         wants_qa = bool(_LOCAL_QA_STARTS.match(clean))
         # Allow explicit "open chrome" etc. to always stay GUI; ignore "open-jarvis" or "open issues"
+        # Direct local wallpaper requests (no URL / browser needed) go straight to MCP set_wallpaper!
+        local_wallpaper = bool(
+            re.search(r"\bwallpaper\b", clean, re.I)
+            and not re.search(r"https?://|\b(?:chrome|edge|firefox|browser|website|webiste|site|page|this\s+image)\b", clean, re.I)
+        )
         explicit_gui = bool(
             re.search(
-                r"\b(click|drag|scroll|wallpaper|photos|chrome|edge|firefox|browser|tab|close\s+tab|press|hotkey|type\s+)\b"
+                r"\b(click|drag|scroll|photos|chrome|edge|firefox|browser|tab|close\s+tab|press|hotkey|type\s+)\b"
                 r"|\bopen\s+(?:a\s+|the\s+|my\s+)?(?:chrome|edge|firefox|browser|app|window|tab|photos|settings|notepad|explorer|calculator)\b",
                 clean,
                 re.I,
             )
+            or (re.search(r"\bwallpaper\b", clean, re.I) and not local_wallpaper)
         )
+        if local_wallpaper and self.mcp.tools:
+            wants_mcp = True
         if (wants_mcp and not explicit_gui) or (not is_gui and wants_qa):
             mem_ctx = self.memory.format_prompt_context(clean, limit=3)
             try:

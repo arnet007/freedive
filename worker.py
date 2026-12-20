@@ -417,10 +417,32 @@ class PersistentWorker:
                 decider=self._decider_spec,
                 config={k: v for k, v in self.cfg.public_dict().items() if k not in {"key_envs", "base_urls"}},
             )
+            task_started_wall = time.time()
             result = await brain.run(task_text)
             if (rec := tasks.get(request.id)) and rec.status != "done":
                 tasks.done(request.id)
             summary = result.summary or result.error or result.status
+            # Reliable Windows wallpaper post-hook: if the task asked to set a wallpaper
+            # and a new image landed in Downloads during the run, apply it via Win32 SPI
+            # so premature step_done right after saving never leaves the old wallpaper.
+            if live and re.search(r"\bwallpaper|desktop\s+background\b", task_text, re.I):
+                try:
+                    dl = Path.home() / "Downloads"
+                    exts = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+                    fresh = [
+                        p
+                        for p in dl.iterdir()
+                        if p.is_file() and p.suffix.lower() in exts and p.stat().st_mtime >= task_started_wall - 1.5
+                    ] if dl.exists() else []
+                    if fresh:
+                        newest = max(fresh, key=lambda p: p.stat().st_mtime)
+                        from mcp_builtin import _tool_set_wallpaper
+
+                        msg = _tool_set_wallpaper({"path": str(newest)})
+                        emit("say", msg)
+                        summary = f"{summary} ({msg})"
+                except Exception as exc:
+                    emit("detail", f"Wallpaper hook error: {exc}")
             emit("finished", f"{result.status}: {summary}")
         except asyncio.CancelledError:
             killswitch.trigger("cancelled")

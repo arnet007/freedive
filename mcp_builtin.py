@@ -191,6 +191,53 @@ def _tool_github_repo_info(args: dict[str, Any]) -> str:
         return f"GitHub lookup failed: {exc}"
 
 
+def _tool_set_wallpaper(args: dict[str, Any]) -> str:
+    """Set a local image (or the newest image in Downloads) as Windows desktop wallpaper."""
+    import ctypes
+
+    raw = str(args.get("path") or "latest").strip()
+    downloads = Path.home() / "Downloads"
+    exts = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    target: Path | None = None
+
+    if not raw or raw.lower() in ("latest", "newest", "last", "downloads"):
+        candidates = [p for p in downloads.iterdir() if p.is_file() and p.suffix.lower() in exts] if downloads.exists() else []
+        if not candidates:
+            return "No image files found in Downloads."
+        target = max(candidates, key=lambda p: p.stat().st_mtime)
+    else:
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = downloads / raw
+        target = _resolve_user_path(str(cand))
+        if not target.exists() or not target.is_file():
+            # Try fuzzy substring match inside Downloads
+            low = raw.lower()
+            matches = [p for p in downloads.iterdir() if p.is_file() and p.suffix.lower() in exts and low in p.name.lower()] if downloads.exists() else []
+            if matches:
+                target = max(matches, key=lambda p: p.stat().st_mtime)
+            else:
+                return f"Image not found: {raw}"
+
+    if target.suffix.lower() not in exts:
+        return f"Unsupported image format: {target.name}"
+
+    apply_path = target
+    # Windows SystemParametersInfoW does not support WebP natively — convert to PNG cache
+    if target.suffix.lower() == ".webp":
+        from PIL import Image
+
+        out_dir = Path.home() / ".freefall" / "cache"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        apply_path = out_dir / "wallpaper_current.png"
+        Image.open(target).convert("RGB").save(apply_path, format="PNG")
+
+    ok = ctypes.windll.user32.SystemParametersInfoW(20, 0, str(apply_path.resolve()), 3)
+    if not ok:
+        return f"Windows failed to set wallpaper: {target.name}"
+    return f"Desktop wallpaper set to {target.name}."
+
+
 def _tool_system_status(_args: dict[str, Any]) -> str:
     ps = (
         "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
@@ -298,6 +345,17 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["repo"],
         },
         "fn": _tool_github_repo_info,
+    },
+    {
+        "name": "set_wallpaper",
+        "description": "Set a downloaded or local image (jpg/png/bmp/webp) as the Windows desktop wallpaper immediately. Pass 'latest' to use the newest image in Downloads.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Image path, filename in Downloads, or 'latest' (default)."},
+            },
+        },
+        "fn": _tool_set_wallpaper,
     },
     {
         "name": "system_status",
