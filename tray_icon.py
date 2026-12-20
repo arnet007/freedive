@@ -263,7 +263,7 @@ class Win32TrayIcon:
         router_flag = win32con.MF_STRING | (win32con.MF_CHECKED if router_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(assistant_menu, router_flag, ID_TOGGLE_ROUTER, "Smart Local Router (Ollama + Tools)")
         kokoro_flag = win32con.MF_STRING | (win32con.MF_CHECKED if kokoro_on else win32con.MF_UNCHECKED)
-        win32gui.AppendMenu(assistant_menu, kokoro_flag, ID_TOGGLE_KOKORO, "Kokoro Neural TTS (local)")
+        win32gui.AppendMenu(assistant_menu, kokoro_flag, ID_TOGGLE_KOKORO, "Kokoro Neural TTS (slower on CPU)")
         win32gui.AppendMenu(assistant_menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_ASSISTANT_INFO, assistant_summary)
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RELOAD_SKILLS_MCP, "Reload Skills & MCP")

@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import json
 import operator
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -14,11 +15,14 @@ from typing import Any
 
 import httpx
 
+from env_utils import load_windows_env
 from memory_store import MemoryStore
 from skills_mcp import MCPManager, SkillRegistry
 
 _OLLAMA_URL = "http://127.0.0.1:11434"
-_PREFERRED_MODELS = ("qwen2.5-coder:7b", "deepseek-r1-1.5b-16k:latest", "dolphin-llama3:8b")
+_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+_FAST_CLOUD_MODEL = "google/gemini-3.5-flash-lite"
+_PREFERRED_MODELS = ("qwen2.5-coder:7b", "dolphin-llama3:8b", "deepseek-r1-1.5b-16k:latest")
 
 _GUI_CUES = re.compile(
     r"\b("
@@ -170,25 +174,56 @@ def _pick_ollama_model() -> str | None:
         return None
 
 
+def _ask_openrouter_text(prompt: str, memory_ctx: str = "") -> tuple[str, str]:
+    key = os.environ.get("OPENROUTER_API_KEY") or load_windows_env().get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY not set")
+    sys_msg = (
+        "You are Freedive, a concise desktop voice assistant. "
+        "Answer in 1 to 2 short, clear sentences suitable for speaking aloud."
+    )
+    if memory_ctx:
+        sys_msg += f" {memory_ctx}"
+    r = httpx.post(
+        _OPENROUTER_URL,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        json={
+            "model": _FAST_CLOUD_MODEL,
+            "max_tokens": 120,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": prompt},
+            ],
+        },
+        timeout=10.0,
+    )
+    r.raise_for_status()
+    txt = (((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    if not txt:
+        raise RuntimeError("Empty OpenRouter reply")
+    return txt, _FAST_CLOUD_MODEL
+
+
 def _ask_ollama(prompt: str, memory_ctx: str = "", model: str | None = None) -> tuple[str, str]:
     chosen = model or _pick_ollama_model()
     if not chosen:
         raise RuntimeError("Ollama not running or no models installed")
     sys_msg = (
         "You are Freedive, a concise desktop voice assistant. "
-        "Reply in 1 to 3 short, direct sentences suitable for speaking aloud."
+        "Reply in 1 to 2 short, direct sentences suitable for speaking aloud."
     )
     if memory_ctx:
         sys_msg += f" {memory_ctx}"
     payload = {
         "model": chosen,
         "stream": False,
+        "options": {"num_predict": 120},
         "messages": [
             {"role": "system", "content": sys_msg},
             {"role": "user", "content": prompt},
         ],
     }
-    r = httpx.post(f"{_OLLAMA_URL}/api/chat", json=payload, timeout=12.0)
+    r = httpx.post(f"{_OLLAMA_URL}/api/chat", json=payload, timeout=25.0)
     r.raise_for_status()
     reply = (r.json().get("message") or {}).get("content", "").strip()
     # Strip <think>...</think> blocks emitted by reasoning models like deepseek-r1
@@ -293,15 +328,21 @@ class SmartRouter:
                 except Exception as exc:
                     return RouteResult(handled=True, source="tool", reply=f"File read failed: {exc}")
 
-        # 5. Pure text Q&A -> Local Ollama (strictly skip if any GUI cue is present!)
+        # 5. Pure text Q&A -> Fast cloud text-only (or Ollama offline); never hijack mouse/GUI!
         if not _GUI_CUES.search(clean) and _LOCAL_QA_STARTS.match(clean):
+            mem_ctx = self.memory.format_prompt_context(clean, limit=3)
+            try:
+                reply, used = _ask_openrouter_text(clean, mem_ctx)
+                return RouteResult(handled=True, source=f"text:{used.split('/')[-1]}", reply=reply)
+            except Exception:
+                pass
             model = _pick_ollama_model()
             if model:
                 try:
-                    mem_ctx = self.memory.format_prompt_context(clean, limit=3)
                     reply, used = _ask_ollama(clean, mem_ctx, model=model)
                     return RouteResult(handled=True, source=f"ollama:{used}", reply=reply)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    return RouteResult(handled=True, source="router", reply=f"Text reply timed out ({exc}).")
+            return RouteResult(handled=True, source="router", reply="Could not reach text model right now.")
 
         return RouteResult(handled=False, rewritten_prompt=self.enrich_gui_prompt(clean))

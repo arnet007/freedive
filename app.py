@@ -63,7 +63,7 @@ class FreefallTrayApp:
             enabled=bool(self._prefs.get("smart_router", True)),
         )
 
-        tts_engine = str(self._prefs.get("tts_engine", "auto"))
+        tts_engine = str(self._prefs.get("tts_engine", "sapi"))
         self.speaker = Speaker(enabled=True, engine=tts_engine)
         self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
         self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
@@ -107,7 +107,7 @@ class FreefallTrayApp:
                 bool(self._prefs.get("compact_orb", True)),
                 self.overlay.enabled,
                 self.router.enabled,
-                self.speaker.engine_pref != "sapi",
+                self.speaker.engine_pref == "kokoro",
                 self._assistant_summary(),
             ),
         )
@@ -331,14 +331,16 @@ class FreefallTrayApp:
         self._refresh_ui()
 
     def _toggle_kokoro(self) -> None:
-        new_engine = "sapi" if self.speaker.engine_pref != "sapi" else "auto"
+        new_engine = "sapi" if self.speaker.engine_pref == "kokoro" else "kokoro"
         self.speaker.set_engine(new_engine)
         self._prefs["tts_engine"] = new_engine
         save_ui_prefs(self._prefs)
-        if new_engine == "auto" and not kokoro_available():
-            self._detail = "Kokoro model missing — using Windows SAPI fallback"
+        if new_engine == "kokoro" and not kokoro_available():
+            self._detail = "Kokoro model missing — using Windows SAPI"
+        elif new_engine == "kokoro":
+            self._detail = "TTS: Kokoro neural (slower on CPU)"
         else:
-            self._detail = "TTS: Kokoro neural (local)" if new_engine == "auto" else "TTS: Windows SAPI"
+            self._detail = "TTS: Windows SAPI (instant)"
         self._refresh_ui()
 
     def _open_skills_folder(self) -> None:
