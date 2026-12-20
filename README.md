@@ -66,6 +66,10 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Learning / trace optimization** ([`learning/`](learning/)):
   * Mines `%USERPROFILE%\freefall-cli\runs\*.jsonl` and `app.log` to track tokens, estimated USD cost, latency, and estimated energy (Wh / J) per task, flag premature `step_done` / misrouted queries / high mouse-interrupt runs, tune router timeouts (`%USERPROFILE%\.freefall\learning_state.json`), and propose new Markdown skills (`%USERPROFILE%\.freefall\learning_report.md`).
   * Run from tray → **Assistant → Run Learning & Open Report**, ask *"learning report"* / *"cost and energy stats"*, promote any suggestion with *"promote skill `<name>`"*, or run `python -m learning`.
+* **Deep research & local document indexing** ([`research/`](research/)):
+  * **PDF reader** (`pdf_read`): page-by-page extraction via `pypdf` with `[file.pdf p.N]` citations.
+  * **Knowledge index** (`kb_index`, `kb_search`): incremental SQLite FTS5 index at `%USERPROFILE%\.freefall\knowledge.sqlite` with BM25 search and citations across PDFs, Markdown, TXT, Python, HTML, and CSV (skips `.env`/keys/`.venv`/`node_modules`).
+  * **Multi-hop web research** (`deep_research`): plans 2–3 focused queries, fetches top web pages in parallel, writes a numbered cited Markdown brief to `%USERPROFILE%\.freefall\research\`, and speaks a crisp 2-sentence summary. Open via tray → **Assistant → Open Research Folder**.
 
 ---
 
@@ -84,7 +88,8 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `mcp_builtin.py` | Built-in zero-key MCP server (filesystem, web search, git/GitHub, system status, `set_wallpaper`) |
+| `mcp_builtin.py` | Built-in zero-key MCP server (13 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research) |
+| `research/` | PDF reader (`pypdf`), SQLite FTS5 knowledge index, and multi-hop cited web research |
 | `learning/` | Trace miner, cost/latency/energy estimator, routing tuner, and skill suggester (`python -m learning`) |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |
 | `profiles.py` | OpenRouter balance fetcher & Cloud/Local `config.toml` profile switcher |

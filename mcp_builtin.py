@@ -13,6 +13,12 @@ from urllib.parse import quote_plus
 
 import httpx
 
+_TRAY_DIR = Path(__file__).resolve().parent
+if str(_TRAY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TRAY_DIR))
+
+from research import KnowledgeBase, read_pdf_range, run_deep_research  # noqa: E402
+
 _BLOCKED_NAMES = frozenset({".env", "id_rsa", "id_ed25519", "credentials.json", "cookies", "login data"})
 _ALLOWED_ROOTS = [
     Path.home().resolve(),
@@ -238,6 +244,59 @@ def _tool_set_wallpaper(args: dict[str, Any]) -> str:
     return f"Desktop wallpaper set to {target.name}."
 
 
+def _tool_pdf_read(args: dict[str, Any]) -> str:
+    raw_path = str(args.get("path") or "").strip()
+    if not raw_path:
+        return "Provide a PDF path or filename in Downloads."
+    cand = Path(raw_path)
+    if not cand.is_absolute():
+        cand = Path.home() / "Downloads" / raw_path
+    path = _resolve_user_path(str(cand))
+    if not path.exists() and not Path(raw_path).is_absolute():
+        # Try Documents fallback
+        alt = _resolve_user_path(str(Path.home() / "Documents" / raw_path))
+        if alt.exists():
+            path = alt
+    start_p = int(args.get("start_page") or 1)
+    end_p = int(args["end_page"]) if args.get("end_page") is not None else start_p + 1
+    return read_pdf_range(path, start_page=start_p, end_page=end_p, max_chars=3500)
+
+
+def _tool_kb_index(args: dict[str, Any]) -> str:
+    folder = _resolve_user_path(str(args.get("path") or "documents"))
+    kb = KnowledgeBase()
+    res = kb.index_path(folder, max_files=int(args.get("max_files") or 120))
+    st = kb.stats()
+    return (
+        f"Indexed {res['indexed']} file(s) ({res['chunks']} chunks), skipped {res['skipped']} unchanged, "
+        f"{res['errors']} errors. Total index: {st['files']} files, {st['chunks']} chunks."
+    )
+
+
+def _tool_kb_search(args: dict[str, Any]) -> str:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "Missing search query."
+    kb = KnowledgeBase()
+    hits = kb.search(query, limit=max(1, min(int(args.get("limit") or 4), 8)))
+    if not hits:
+        st = kb.stats()
+        if st["files"] == 0:
+            return "Knowledge index is empty. Call kb_index on Documents or Downloads first."
+        return f"No indexed document matches for '{query}'."
+    return "\n".join(f"[{h['cite']}] {h['excerpt']}" for h in hits)
+
+
+def _tool_deep_research(args: dict[str, Any]) -> str:
+    topic = str(args.get("topic") or "").strip()
+    if not topic:
+        return "Missing research topic."
+    res = run_deep_research(topic, max_sources=int(args.get("max_sources") or 4))
+    path_note = f"\nReport saved: {res['report_path']}" if res.get("report_path") else ""
+    src_note = f"\nSources: {len(res.get('sources') or [])} ({res['elapsed_ms']} ms)"
+    return f"{res['summary']}{src_note}{path_note}"
+
+
 def _tool_system_status(_args: dict[str, Any]) -> str:
     ps = (
         "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
@@ -356,6 +415,58 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
         "fn": _tool_set_wallpaper,
+    },
+    {
+        "name": "pdf_read",
+        "description": "Extract text and page citations from a local PDF file (path or filename in Downloads/Documents).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "PDF file path or filename."},
+                "start_page": {"type": "integer", "description": "1-indexed start page (default 1)."},
+                "end_page": {"type": "integer", "description": "1-indexed end page (default start_page+1)."},
+            },
+            "required": ["path"],
+        },
+        "fn": _tool_pdf_read,
+    },
+    {
+        "name": "kb_index",
+        "description": "Index a local folder or file (PDF, Markdown, TXT, Python, HTML, CSV) into the persistent SQLite FTS5 knowledge base.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Folder shortcut ('documents', 'downloads', 'desktop', 'projects') or full path."},
+                "max_files": {"type": "integer", "description": "Max files to scan (default 120)."},
+            },
+        },
+        "fn": _tool_kb_index,
+    },
+    {
+        "name": "kb_search",
+        "description": "Search indexed local PDFs and documents with BM25 ranking and return excerpts with [filename p.N] citations.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Question or keywords to search in local knowledge base."},
+                "limit": {"type": "integer", "description": "Max snippets (default 4)."},
+            },
+            "required": ["query"],
+        },
+        "fn": _tool_kb_search,
+    },
+    {
+        "name": "deep_research",
+        "description": "Perform multi-hop web research on a topic, fetch top web pages, save a cited Markdown report, and return a spoken summary.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Research topic or question."},
+                "max_sources": {"type": "integer", "description": "Max sources to fetch (default 4, max 6)."},
+            },
+            "required": ["topic"],
+        },
+        "fn": _tool_deep_research,
     },
     {
         "name": "system_status",

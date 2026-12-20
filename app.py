@@ -389,6 +389,13 @@ class FreefallTrayApp:
 
         threading.Thread(target=_job, daemon=True).start()
 
+    def _open_research_folder(self) -> None:
+        from research import research_dir
+
+        d = research_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(d))
+
     def _open_skills_folder(self) -> None:
         d = skills_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -465,6 +472,8 @@ class FreefallTrayApp:
                 self._reload_skills_mcp_async(notify=True)
             elif action == "run_learning":
                 self._run_learning_async()
+            elif action == "open_research":
+                self._open_research_folder()
             elif action == "open_skills":
                 self._open_skills_folder()
             elif action == "edit_mcp":

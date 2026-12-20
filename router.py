@@ -78,6 +78,8 @@ _RE_LEARNING = re.compile(
     re.I,
 )
 _RE_PROMOTE_SKILL = re.compile(r"^(?:promote|save|accept|install)\s+skill\s+([a-zA-Z0-9_-]+)$", re.I)
+_RE_DEEP_RESEARCH = re.compile(r"^(?:deep\s+research(?:\s+(?:on|about))?|research\s+with\s+citations(?:\s+(?:on|about))?)\s+(.+)$", re.I)
+_RE_KB_INDEX = re.compile(r"^index\s+(?:my\s+)?(.+?)(?:\s+folder)?$", re.I)
 
 _BIN_OPS: dict[type[ast.operator], Any] = {
     ast.Add: operator.add,
@@ -196,6 +198,7 @@ _NATURAL_MCP_CUES = re.compile(
     r"downloads?|desktop|documents|find\s+(?:the\s+)?file|list\s+files|recent\s+files|read\s+file|"
     r"git\s+(?:status|log|commits?)|github|stars?\s+on|open\s+issues|repo|"
     r"system\s+status|cpu|ram|battery|disk|"
+    r"pdf|page\s+\d+|knowledge\s+base|my\s+docs|my\s+notes|indexed|deep\s+research|citations|"
     r"(?:latest|newest|downloaded|last)\s+(?:image|picture|photo|wallpaper)"
     r")\b",
     re.I,
@@ -408,6 +411,36 @@ class SmartRouter:
 
         if not self.enabled:
             return RouteResult(handled=False, rewritten_prompt=self.enrich_gui_prompt(clean))
+
+        # 1c. Deep research & local document indexing shortcuts
+        if m := _RE_DEEP_RESEARCH.match(clean):
+            topic = m.group(1).strip().rstrip("?.")
+            from research import run_deep_research
+
+            res = run_deep_research(topic)
+            rp = Path(res["report_path"]).name if res.get("report_path") else ""
+            suffix = f" Saved report as {rp}." if rp else ""
+            return RouteResult(handled=True, source="deep_research", reply=f"{res['summary']}{suffix}")
+        if m := _RE_KB_INDEX.match(clean):
+            target_raw = m.group(1).strip().strip("\"'")
+            shortcuts = {
+                "downloads": Path.home() / "Downloads",
+                "desktop": Path.home() / "Desktop",
+                "documents": Path.home() / "Documents",
+                "projects": Path.home() / "projects",
+            }
+            target = shortcuts.get(target_raw.lower(), Path(target_raw).expanduser())
+            if target.exists():
+                from research import KnowledgeBase
+
+                kb = KnowledgeBase()
+                res = kb.index_path(target)
+                st = kb.stats()
+                return RouteResult(
+                    handled=True,
+                    source="kb_index",
+                    reply=f"Indexed {res['indexed']} files ({res['chunks']} chunks). Total index has {st['files']} files.",
+                )
 
         # 2. Explicit MCP call: "mcp <server> <tool> {json}"
         if m := _RE_MCP_CALL.match(clean):
