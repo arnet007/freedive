@@ -63,7 +63,7 @@ class FreefallTrayApp:
             enabled=bool(self._prefs.get("smart_router", True)),
         )
 
-        tts_engine = str(self._prefs.get("tts_engine", "sapi"))
+        tts_engine = str(self._prefs.get("tts_engine", "kokoro"))
         self.speaker = Speaker(enabled=True, engine=tts_engine)
         self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
         self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
@@ -338,9 +338,9 @@ class FreefallTrayApp:
         if new_engine == "kokoro" and not kokoro_available():
             self._detail = "Kokoro model missing — using Windows SAPI"
         elif new_engine == "kokoro":
-            self._detail = "TTS: Kokoro neural (slower on CPU)"
+            self._detail = "TTS: Kokoro neural (CUDA GPU)"
         else:
-            self._detail = "TTS: Windows SAPI (instant)"
+            self._detail = "TTS: Windows SAPI"
         self._refresh_ui()
 
     def _open_skills_folder(self) -> None:

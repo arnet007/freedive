@@ -29,7 +29,7 @@ DEFAULT_UI_PREFS: dict[str, Any] = {
     "show_drawings": True,
     "show_ripple": True,
     "smart_router": True,
-    "tts_engine": "sapi",  # sapi (instant) | kokoro (neural)
+    "tts_engine": "kokoro",  # kokoro (CUDA GPU) | sapi
 }
 
 # Exact Skydive AI Assistant GUI plasma profiles (RGB tuples)

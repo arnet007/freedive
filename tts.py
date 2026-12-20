@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import queue
+import site
 import threading
 import time
 from pathlib import Path
@@ -11,13 +13,35 @@ _SVSFlagsAsync = 1
 _SVSFPurgeBeforeSpeak = 2
 
 KOKORO_MODEL_DIR = Path.home() / ".freefall" / "models" / "kokoro"
+KOKORO_GPU_MODEL_PATH = KOKORO_MODEL_DIR / "kokoro-v1.0.fp16-gpu.onnx"
 KOKORO_MODEL_PATH = KOKORO_MODEL_DIR / "kokoro-v1.0.int8.onnx"
 KOKORO_VOICES_PATH = KOKORO_MODEL_DIR / "voices-v1.0.bin"
 DEFAULT_KOKORO_VOICE = "af_heart"
 
 
+def _add_nvidia_dll_dirs() -> None:
+    """Ensure pip-installed CUDA 12 / cuDNN 9 DLLs are discoverable on Windows."""
+    seen: set[str] = set()
+    for sp in site.getsitepackages():
+        nv = Path(sp) / "nvidia"
+        if not nv.exists():
+            continue
+        for b in nv.glob("*/bin"):
+            key = str(b)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                os.add_dll_directory(key)
+            except Exception:
+                pass
+            cur = os.environ.get("PATH", "")
+            if key.lower() not in cur.lower():
+                os.environ["PATH"] = key + os.pathsep + cur
+
+
 def kokoro_available() -> bool:
-    return KOKORO_MODEL_PATH.exists() and KOKORO_VOICES_PATH.exists()
+    return KOKORO_VOICES_PATH.exists() and (KOKORO_GPU_MODEL_PATH.exists() or KOKORO_MODEL_PATH.exists())
 
 
 class Speaker:
@@ -27,12 +51,12 @@ class Speaker:
         self,
         enabled: bool = True,
         *,
-        engine: str = "sapi",  # sapi (instant) | kokoro (neural, slower on CPU) | auto
+        engine: str = "kokoro",  # kokoro (CUDA GPU) | sapi (native fallback)
         voice: str = DEFAULT_KOKORO_VOICE,
-        speed: float = 1.05,
+        speed: float = 1.08,
     ) -> None:
         self.enabled = enabled
-        self.engine_pref = engine if engine in ("sapi", "kokoro", "auto") else "sapi"
+        self.engine_pref = engine if engine in ("sapi", "kokoro", "auto") else "kokoro"
         self.voice = voice
         self.speed = speed
         self.active_engine = "sapi"
@@ -98,9 +122,25 @@ class Speaker:
         if not kokoro_available():
             return None
         try:
+            _add_nvidia_dll_dirs()
+            import onnxruntime as ort
             from kokoro_onnx import Kokoro
 
-            return Kokoro(str(KOKORO_MODEL_PATH), str(KOKORO_VOICES_PATH))
+            avail = ort.get_available_providers()
+            if KOKORO_GPU_MODEL_PATH.exists() and "CUDAExecutionProvider" in avail:
+                sess = ort.InferenceSession(
+                    str(KOKORO_GPU_MODEL_PATH),
+                    providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+                )
+                k = Kokoro.from_session(sess, str(KOKORO_VOICES_PATH))
+            else:
+                k = Kokoro(str(KOKORO_MODEL_PATH), str(KOKORO_VOICES_PATH))
+            # Pre-warm CUDA kernels so the very first spoken reply is fast (~338 ms)
+            try:
+                k.create("Hi.", voice=self.voice, speed=self.speed)
+            except Exception:
+                pass
+            return k
         except Exception:
             return None
 
