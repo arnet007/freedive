@@ -193,6 +193,19 @@ class FreefallTrayApp:
             self.runner.start_voice_loop()
 
     def _on_ptt_once(self) -> None:
+        if self.runner.continuous_voice:
+            self.runner.stop_listening()
+            self._state = "idle"
+            self._detail = "Mic off"
+            self._refresh_ui()
+            return
+        if self._state == "listening":
+            self._route_gen += 1
+            self.runner.cancel_current_task()
+            self._state = "idle"
+            self._detail = "Mic off"
+            self._refresh_ui()
+            return
         self._state = "listening"
         self._detail = "Speak one command..."
         self._refresh_ui()
