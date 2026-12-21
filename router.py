@@ -17,8 +17,12 @@ import httpx
 
 from env_utils import load_windows_env
 from learning import format_spoken_summary, load_learning_state, promote_suggested_skill, run_learning_cycle
+from llm_router import FailoverRouter
 from memory_store import MemoryStore
 from skills_mcp import MCPManager, SkillRegistry
+from voice_id import forget_voice, has_voiceprint
+
+_FAILOVER = FailoverRouter()
 
 _OLLAMA_URL = "http://127.0.0.1:11434"
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -212,13 +216,10 @@ def _ask_openrouter_with_mcp(
     mcp: MCPManager,
     memory_ctx: str = "",
 ) -> tuple[str, str]:
-    """Use fast text-only OpenRouter tool calling to auto-discover & execute MCP tools."""
-    key = os.environ.get("OPENROUTER_API_KEY") or load_windows_env().get("OPENROUTER_API_KEY")
-    if not key:
-        raise RuntimeError("OPENROUTER_API_KEY not set")
+    """Auto-discover & execute MCP tools via multi-provider failover (NVIDIA free -> OpenRouter :free -> Gemini -> Ollama)."""
     tools = mcp.tool_specs()
     sys_msg = (
-        "You are Freedive, a concise desktop voice assistant. "
+        "You are Freedive (also known as Nandi), a concise desktop voice assistant. "
         "Use the provided MCP tools whenever helpful to inspect files, search the web, "
         "check git/GitHub, set a local/downloaded image as wallpaper, or read system status. "
         "Answer in 1 to 2 crisp, natural sentences with no emojis or markdown, suitable for speaking aloud. "
@@ -231,27 +232,21 @@ def _ask_openrouter_with_mcp(
         {"role": "system", "content": sys_msg},
         {"role": "user", "content": prompt},
     ]
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    body: dict[str, Any] = {
-        "model": _FAST_CLOUD_MODEL,
-        "max_tokens": 180,
-        "messages": messages,
-    }
-    if tools:
-        body["tools"] = tools
-        body["tool_choice"] = "auto"
-
-    tuned = (load_learning_state().get("tuning") or {})
+    tuned = load_learning_state().get("tuning") or {}
     timeout_s = float(max(10, min(20, int(tuned.get("router_timeout_s") or 12))))
-    r = httpx.post(_OPENROUTER_URL, headers=headers, json=body, timeout=timeout_s)
-    r.raise_for_status()
-    msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+
+    msg, provider_label = _FAILOVER.chat_completion(
+        messages,
+        tools=tools or None,
+        max_tokens=180,
+        timeout_override_s=timeout_s,
+    )
     tool_calls = msg.get("tool_calls") or []
     if not tool_calls:
         txt = _clean_for_speech(str(msg.get("content") or ""))
         if not txt:
-            raise RuntimeError("Empty OpenRouter reply")
-        return txt, f"text:{_FAST_CLOUD_MODEL.split('/')[-1]}"
+            raise RuntimeError("Empty provider reply")
+        return txt, provider_label
 
     # Execute up to 3 tool calls and synthesize a concise spoken reply
     messages.append(msg)
@@ -278,17 +273,11 @@ def _ask_openrouter_with_mcp(
             }
         )
 
-    r2 = httpx.post(
-        _OPENROUTER_URL,
-        headers=headers,
-        json={"model": _FAST_CLOUD_MODEL, "max_tokens": 140, "messages": messages},
-        timeout=12.0,
-    )
-    r2.raise_for_status()
-    final_txt = _clean_for_speech(str((((r2.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "")))
+    final_msg, final_provider = _FAILOVER.chat_completion(messages, max_tokens=140, timeout_override_s=timeout_s)
+    final_txt = _clean_for_speech(str(final_msg.get("content") or ""))
     if not final_txt:
         raise RuntimeError("Empty reply after tool call")
-    return final_txt, f"mcp:{'+'.join(used_labels)}"
+    return final_txt, f"mcp:{'+'.join(used_labels)} ({final_provider.split(':', 1)[0]})"
 
 
 def _ask_openrouter_text(prompt: str, memory_ctx: str = "") -> tuple[str, str]:
@@ -392,7 +381,20 @@ class SmartRouter:
         if not clean:
             return RouteResult(handled=False)
 
-        # 1. Explicit memory commands always work
+        # 1. Explicit memory, Voice ID & provider status commands always work
+        if re.match(r"^(?:learn|enroll|record)\s+my\s+voice\b", clean, re.I):
+            return RouteResult(handled=True, source="voice_id_enroll", reply="Starting Voice ID enrollment.")
+        if re.match(r"^(?:forget|delete|remove|reset)\s+my\s+voice\b", clean, re.I):
+            removed = forget_voice()
+            return RouteResult(
+                handled=True,
+                source="voice_id",
+                reply="Voice ID voiceprint deleted." if removed else "No saved voiceprint found.",
+            )
+        if re.match(r"^(?:provider|failover|model)\s+status\??$", clean, re.I):
+            vp = "enrolled" if has_voiceprint() else "not enrolled"
+            return RouteResult(handled=True, source="router", reply=f"{_FAILOVER.status_summary()}. Voice ID: {vp}.")
+
         mem_reply = self.memory.handle_memory_command(clean)
         if mem_reply is not None:
             return RouteResult(handled=True, source="memory", reply=mem_reply)

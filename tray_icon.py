@@ -51,6 +51,12 @@ ID_ASSISTANT_INFO = 1028
 ID_OPEN_APP_LOG = 1029
 ID_RUN_LEARNING = 1030
 ID_OPEN_RESEARCH = 1031
+ID_TOGGLE_GHOST = 1032
+ID_TOGGLE_WAKE = 1033
+ID_TOGGLE_VOICE_ID = 1034
+ID_ENROLL_VOICE = 1035
+ID_FORGET_VOICE = 1036
+ID_EDIT_PROVIDERS = 1037
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -94,12 +100,12 @@ class Win32TrayIcon:
         self,
         action_queue: queue.Queue[tuple[str, str]],
         get_state: Callable[[], tuple[str, bool, str, bool]],
-        get_extra: Callable[[], tuple[str, str, bool, bool, bool, bool, bool, bool, str]] | None = None,
+        get_extra: Callable[[], tuple[str, str, bool, bool, bool, bool, bool, bool, str, bool, bool, bool]] | None = None,
     ) -> None:
         self.actions = action_queue
         self.get_state = get_state
         self.get_extra = get_extra or (
-            lambda: ("OpenRouter: checking...", "cloud_accurate", False, True, True, True, True, True, "Mem: 0 · Rules: 0")
+            lambda: ("OpenRouter: checking...", "cloud_accurate", False, True, True, True, True, True, "Mem: 0 · Rules: 0", True, False, True)
         )
         self.icon_paths = ensure_state_icons()
         self._hicons: dict[str, int] = {}
@@ -251,6 +257,9 @@ class Win32TrayIcon:
             router_on,
             kokoro_on,
             assistant_summary,
+            ghost_on,
+            wake_on,
+            voice_id_on,
         ) = self.get_extra()
         profile_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
@@ -267,12 +276,19 @@ class Win32TrayIcon:
         win32gui.AppendMenu(assistant_menu, router_flag, ID_TOGGLE_ROUTER, "Smart Local Router (Ollama + Tools)")
         kokoro_flag = win32con.MF_STRING | (win32con.MF_CHECKED if kokoro_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(assistant_menu, kokoro_flag, ID_TOGGLE_KOKORO, "Kokoro Neural TTS (GPU)")
+        wake_flag = win32con.MF_STRING | (win32con.MF_CHECKED if wake_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(assistant_menu, wake_flag, ID_TOGGLE_WAKE, 'Wake Word ("Hey Nandi")')
+        vid_flag = win32con.MF_STRING | (win32con.MF_CHECKED if voice_id_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(assistant_menu, vid_flag, ID_TOGGLE_VOICE_ID, "Voice ID (Only Answer Me)")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_ENROLL_VOICE, "Enroll My Voice (3 phrases)")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_FORGET_VOICE, "Forget My Voice")
         win32gui.AppendMenu(assistant_menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING | win32con.MF_GRAYED, ID_ASSISTANT_INFO, assistant_summary)
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RELOAD_SKILLS_MCP, "Reload Skills & MCP")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_RUN_LEARNING, "Run Learning & Open Report")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_OPEN_RESEARCH, "Open Research Folder")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_OPEN_SKILLS, "Open Skills Folder")
+        win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_EDIT_PROVIDERS, "Edit Providers JSON (NVIDIA / Free)")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_EDIT_MCP, "Edit MCP Servers JSON")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_CLEAR_APPROVALS, "Clear Always-Allow Rules")
         win32gui.AppendMenu(menu, win32con.MF_POPUP, assistant_menu, "Assistant")
@@ -281,6 +297,8 @@ class Win32TrayIcon:
         win32gui.AppendMenu(menu, orb_flag, ID_TOGGLE_ORB, "Compact Orb Mode")
         draw_flag = win32con.MF_STRING | (win32con.MF_CHECKED if draw_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(menu, draw_flag, ID_TOGGLE_DRAW, "Show Screen Drawings")
+        ghost_flag = win32con.MF_STRING | (win32con.MF_CHECKED if ghost_on else win32con.MF_UNCHECKED)
+        win32gui.AppendMenu(menu, ghost_flag, ID_TOGGLE_GHOST, "Show AI Ghost Cursor")
         ripple_flag = win32con.MF_STRING | (win32con.MF_CHECKED if ripple_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(menu, ripple_flag, ID_TOGGLE_RIPPLE, "Show Click Ripple")
         startup_flag = win32con.MF_STRING | (win32con.MF_CHECKED if startup_on else win32con.MF_UNCHECKED)
@@ -353,6 +371,18 @@ class Win32TrayIcon:
             self.actions.put(("run_learning", ""))
         elif cmd == ID_OPEN_RESEARCH:
             self.actions.put(("open_research", ""))
+        elif cmd == ID_TOGGLE_GHOST:
+            self.actions.put(("toggle_ghost", ""))
+        elif cmd == ID_TOGGLE_WAKE:
+            self.actions.put(("toggle_wake", ""))
+        elif cmd == ID_TOGGLE_VOICE_ID:
+            self.actions.put(("toggle_voice_id", ""))
+        elif cmd == ID_ENROLL_VOICE:
+            self.actions.put(("enroll_voice", ""))
+        elif cmd == ID_FORGET_VOICE:
+            self.actions.put(("forget_voice", ""))
+        elif cmd == ID_EDIT_PROVIDERS:
+            self.actions.put(("edit_providers", ""))
         elif cmd == ID_OPEN_SKILLS:
             self.actions.put(("open_skills", ""))
         elif cmd == ID_EDIT_MCP:

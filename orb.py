@@ -28,7 +28,10 @@ DEFAULT_UI_PREFS: dict[str, Any] = {
     "compact_orb": True,
     "show_drawings": True,
     "show_ripple": True,
+    "show_ghost_cursor": True,
     "smart_router": True,
+    "wake_word": False,
+    "voice_id_enabled": True,
     "tts_engine": "kokoro",  # kokoro (CUDA GPU) | sapi
 }
 
@@ -140,7 +143,7 @@ def load_ui_prefs(path: Path | None = None) -> dict[str, Any]:
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
-            for key in ("compact_orb", "show_drawings", "show_ripple", "smart_router"):
+            for key in ("compact_orb", "show_drawings", "show_ripple", "show_ghost_cursor", "smart_router", "wake_word", "voice_id_enabled"):
                 if key in raw:
                     prefs[key] = bool(raw[key])
             if raw.get("tts_engine") in ("auto", "kokoro", "sapi"):

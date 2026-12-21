@@ -17,6 +17,8 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from env_utils import APP_DIR as ENV_APP_DIR, RUNS_DIR, acquire_single_instance  # noqa: E402
+from ghost_cursor import GhostCursor  # noqa: E402
+from llm_router import ensure_providers_config  # noqa: E402
 from memory_store import MemoryStore  # noqa: E402
 from orb import FloatingOrb, load_ui_prefs, save_ui_prefs  # noqa: E402
 from overlay import ScreenOverlay, parse_confirm_target  # noqa: E402
@@ -29,6 +31,7 @@ from skills_mcp import MCPManager, SkillRegistry, mcp_config_path, skills_dir  #
 from startup import is_startup_enabled, set_startup_enabled  # noqa: E402
 from tray_icon import Win32TrayIcon  # noqa: E402
 from tts import Speaker, kokoro_available  # noqa: E402
+from voice_id import VoiceID, forget_voice, has_voiceprint, voice_id_available  # noqa: E402
 
 MODES: tuple[RunMode, ...] = ("live_noconfirm", "live_confirm", "dry_run")
 _LOG_LOCK = threading.Lock()
@@ -87,6 +90,7 @@ class FreefallTrayApp:
         self.speaker = Speaker(enabled=True, engine=tts_engine, log_fn=_log_app)
         _log_app("start", f"Freedive started (router={self.router.enabled}, tts={tts_engine}, compact_orb={self._prefs.get('compact_orb', True)})")
         self.ripple = ClickRippleOverlay(self.root, enabled=bool(self._prefs.get("show_ripple", True)))
+        self.ghost_cursor = GhostCursor(self.root, enabled=bool(self._prefs.get("show_ghost_cursor", True)))
         self.overlay = ScreenOverlay(self.root, enabled=bool(self._prefs.get("show_drawings", True)))
         init_orb_pos = None
         if "orb_x" in self._prefs and "orb_y" in self._prefs:
@@ -130,6 +134,9 @@ class FreefallTrayApp:
                 self.router.enabled,
                 self.speaker.engine_pref == "kokoro",
                 self._assistant_summary(),
+                self.ghost_cursor.enabled,
+                bool(self._prefs.get("wake_word", False)),
+                bool(self._prefs.get("voice_id_enabled", True)),
             ),
         )
         if self._prefs.get("compact_orb", True):
@@ -146,7 +153,8 @@ class FreefallTrayApp:
         m_cnt = len(self.memory.list_memories(limit=200))
         a_cnt = len(self.memory.list_approvals())
         s_cnt = len(self.skills.skills)
-        return f"Mem:{m_cnt} · Rules:{a_cnt} · Skills:{s_cnt} · {self.mcp.summary()}"
+        vid = "ON" if (self._prefs.get("voice_id_enabled", True) and has_voiceprint()) else "none"
+        return f"Mem:{m_cnt} · Rules:{a_cnt} · Skills:{s_cnt} · VoiceID:{vid} · {self.mcp.summary()}"
 
     def _reload_skills_mcp_async(self, notify: bool = True) -> None:
         def _job() -> None:
@@ -202,6 +210,9 @@ class FreefallTrayApp:
             if res.handled and res.source == "sandbox_confirm":
                 _log_app("sandbox", f"requesting approval: {res.reply[:120]}")
                 self.runner_events.put(RunnerEvent("sandbox_confirm", res.reply, res.source))
+            elif res.handled and res.source == "voice_id_enroll":
+                _log_app("voice_id", "starting enrollment from natural language")
+                self.runner_events.put(RunnerEvent("enroll_voice_req", "", ""))
             elif res.handled:
                 _log_app("route", f"[{res.source}] ({dt:.0f}ms) {res.reply}")
                 self.runner_events.put(RunnerEvent("local_reply", res.reply, res.source))
@@ -388,6 +399,85 @@ class FreefallTrayApp:
         self._detail = "Click ripple: ON" if on else "Click ripple: OFF"
         self._refresh_ui()
 
+    def _toggle_ghost(self) -> None:
+        on = self.ghost_cursor.toggle()
+        self._prefs["show_ghost_cursor"] = on
+        save_ui_prefs(self._prefs)
+        self._detail = "AI Ghost Cursor: ON" if on else "AI Ghost Cursor: OFF"
+        self._refresh_ui()
+
+    def _toggle_wake(self) -> None:
+        on = not bool(self._prefs.get("wake_word", False))
+        self._prefs["wake_word"] = on
+        save_ui_prefs(self._prefs)
+        self._detail = 'Wake word "Hey Nandi": ON' if on else 'Wake word "Hey Nandi": OFF'
+        _log_app("wake", self._detail)
+        if on and not self.runner.continuous_voice:
+            self._state = "listening"
+            self.runner.start_voice_loop()
+        self._refresh_ui()
+
+    def _toggle_voice_id(self) -> None:
+        on = not bool(self._prefs.get("voice_id_enabled", True))
+        self._prefs["voice_id_enabled"] = on
+        save_ui_prefs(self._prefs)
+        if on and not has_voiceprint():
+            self._detail = "Voice ID: ON (enroll your voice from tray menu)"
+        else:
+            self._detail = "Voice ID: ON (only answer me)" if on else "Voice ID: OFF"
+        _log_app("voice_id", self._detail)
+        self._refresh_ui()
+
+    def _enroll_voice_async(self) -> None:
+        if not voice_id_available():
+            msg = "Voice ID model missing (voxceleb_resnet34_LM.onnx)."
+            _log_app("error", msg)
+            self.runner_events.put(RunnerEvent("error", msg))
+            return
+
+        resume_mic = self.runner.continuous_voice
+        if resume_mic:
+            self.runner.stop_listening()
+
+        self._state = "listening"
+        self._detail = "Voice ID enrollment: speak 3 phrases..."
+        self._refresh_ui()
+
+        def _job() -> None:
+            try:
+                vid = VoiceID()
+
+                def _prompt(msg: str) -> None:
+                    _log_app("voice_id", msg)
+                    self.runner_events.put(RunnerEvent("detail", msg))
+                    self.runner_events.put(RunnerEvent("voice_caption", msg))
+
+                vp_path = vid.enroll_from_mic(on_prompt=_prompt, clip_seconds=3.2)
+                self._prefs["voice_id_enabled"] = True
+                save_ui_prefs(self._prefs)
+                done_msg = "Voice ID enrolled! I will now verify your voice on commands."
+                _log_app("voice_id", f"saved voiceprint: {vp_path}")
+                self.runner_events.put(RunnerEvent("local_reply", done_msg, "voice_id"))
+            except Exception as exc:
+                _log_app("error", f"Voice ID enrollment failed: {exc}")
+                self.runner_events.put(RunnerEvent("error", f"Voice ID enrollment failed: {exc}"))
+            finally:
+                if resume_mic:
+                    self.runner.start_voice_loop()
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    def _forget_voice(self) -> None:
+        removed = forget_voice()
+        msg = "Voiceprint deleted." if removed else "No saved voiceprint to delete."
+        _log_app("voice_id", msg)
+        self._detail = msg
+        self._refresh_ui()
+
+    def _edit_providers_config(self) -> None:
+        p = ensure_providers_config()
+        os.startfile(str(p))
+
     def _toggle_router(self) -> None:
         on = self.router.toggle()
         self._prefs["smart_router"] = on
@@ -465,6 +555,7 @@ class FreefallTrayApp:
     def _quit(self) -> None:
         self._clear_confirm_ui()
         self.mcp.close()
+        self.ghost_cursor.close()
         self.orb.close()
         self.overlay.close()
         self.speaker.close()
@@ -501,6 +592,18 @@ class FreefallTrayApp:
                 self._toggle_draw()
             elif action == "toggle_ripple":
                 self._toggle_ripple()
+            elif action == "toggle_ghost":
+                self._toggle_ghost()
+            elif action == "toggle_wake":
+                self._toggle_wake()
+            elif action == "toggle_voice_id":
+                self._toggle_voice_id()
+            elif action == "enroll_voice":
+                self._enroll_voice_async()
+            elif action == "forget_voice":
+                self._forget_voice()
+            elif action == "edit_providers":
+                self._edit_providers_config()
             elif action == "toggle_router":
                 self._toggle_router()
             elif action == "toggle_kokoro":
@@ -551,6 +654,7 @@ class FreefallTrayApp:
                 if ev.extra:
                     self._detail = ev.extra
                 if ev.text == "acting" and ev.extra:
+                    self.ghost_cursor.show_for_command(ev.extra)
                     self.ripple.show_for_command(ev.extra)
                     self.popup.add_history(f"→ {ev.extra}")
             elif ev.kind == "heard":
@@ -573,8 +677,15 @@ class FreefallTrayApp:
             elif ev.kind == "detail":
                 self._detail = ev.text
                 if ev.text.startswith("Live act: "):
+                    self.ghost_cursor.show_for_command(ev.text)
                     self.ripple.show_for_command(ev.text)
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
+            elif ev.kind == "voice_caption":
+                self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+                self.overlay.show_caption(ev.text)
+                self.popup.add_history(ev.text)
+            elif ev.kind == "enroll_voice_req":
+                self._enroll_voice_async()
             elif ev.kind == "local_reply":
                 self._state = "listening" if self.runner.continuous_voice else "idle"
                 src = ev.extra or "local"

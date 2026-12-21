@@ -74,6 +74,12 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * Safe direct execution of Python (`python: <code>`) and PowerShell (`shell: <cmd>`) inside an isolated working directory (`%USERPROFILE%\.freefall\sandbox_work`), with API keys/secrets scrubbed from child env, `15 s` timeout, hard blocks for destructive commands, and **`LIVE+ASK` / `Always` (`Alt+A`)** approval gating.
   * Exposed as read-only MCP tools `shell_exec` and `code_interpreter` (**15** total tools on `freedive-core`); mutating commands always require explicit confirmation.
 
+### 10. OpenUltron-Inspired Upgrades (`llm_router.py`, `voice_id.py`, `wake_word.py`, `ghost_cursor.py`)
+* **Free NVIDIA Nemotron + auto-failover router** ([`llm_router.py`](llm_router.py)): Chains **NVIDIA free Nemotron (`NVIDIA_API_KEY`) → OpenRouter `:free` models → OpenRouter `gemini-3.5-flash-lite` → local Ollama**, with 60 s cooldown on HTTP 429/5xx/missing keys and live MCP tool-calling support. Customize in `%USERPROFILE%\.freefall\providers.json` (tray → **Assistant → Edit Providers JSON**).
+* **Local Voice ID / speaker verification** ([`voice_id.py`](voice_id.py)): WeSpeaker ResNet34 ONNX (`voxceleb_resnet34_LM.onnx`, 25 MB, pure-numpy 80-bin Fbank) learns **your** voice locally from 3 short spoken phrases (`%USERPROFILE%\.freefall\voiceprint.npy`, never leaves your PC) and ignores TV/strangers. Enroll via tray → **Assistant → Enroll My Voice** or say *"learn my voice"*.
+* **Offline Wake Word (`"Hey Nandi"`)** ([`wake_word.py`](wake_word.py)): Gates continuous mic mode locally using `whisper:turbo` phonetic matching (handles English & Devanagari `"हे नंदी"`). Supports one-shot (*"Hey Nandi, what's the weather?"*) and wake-then-listen (*"Hey Nandi"* → *"Yes?"*). Toggle via tray → **Assistant → Wake Word ("Hey Nandi")**.
+* **Animated AI Ghost Cursor** ([`ghost_cursor.py`](ghost_cursor.py)): Capture-excluded, click-through 32-bit layered pointer cursor that smoothly glides (cubic ease-out) to each click target before fading out. Toggle via tray → **Show AI Ghost Cursor**.
+
 ---
 
 ## Launchers & Files
@@ -93,6 +99,10 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
 | `mcp_builtin.py` | Built-in zero-key MCP server (15 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox) |
 | `sandbox.py` | Approval-gated, secret-scrubbed Python & PowerShell sandbox (`code_interpreter`, `shell_exec`) |
+| `llm_router.py` | Multi-provider failover router (`NVIDIA free Nemotron` → `OpenRouter :free` → `Gemini` → `Ollama`) |
+| `voice_id.py` | Local WeSpeaker ResNet34 ONNX speaker verification (`voiceprint.npy`) |
+| `wake_word.py` | Offline `"Hey Nandi"` wake-word matcher & prefix stripper |
+| `ghost_cursor.py` | Capture-excluded, click-through glowing AI ghost cursor |
 | `research/` | PDF reader (`pypdf`), SQLite FTS5 knowledge index, and multi-hop cited web research |
 | `learning/` | Trace miner, cost/latency/energy estimator, routing tuner, and skill suggester (`python -m learning`) |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |

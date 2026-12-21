@@ -46,6 +46,8 @@ from memory_store import MemoryStore  # noqa: E402
 from orb import load_ui_prefs  # noqa: E402
 from router import SmartRouter  # noqa: E402
 from skills_mcp import MCPManager, SkillRegistry  # noqa: E402
+from voice_id import VoiceID  # noqa: E402
+from wake_word import is_wake_only, match_wake_word  # noqa: E402
 
 _RE_CMD = re.compile(r"cmd\s+\d+\.\d+\s+(.+)$")
 _RE_SAY = re.compile(r'^say:\s*"(.*)"\s*$')
@@ -98,6 +100,8 @@ class PersistentWorker:
         with contextlib.suppress(Exception):
             self._mcp.reload()
         self._router = SmartRouter(self._memory, self._skills, self._mcp, enabled=True)
+        self._voice_id = VoiceID()
+        self._wake_active_until = 0.0
 
     @staticmethod
     def _config_mtime() -> float:
@@ -200,7 +204,60 @@ class PersistentWorker:
 
     async def _listen_one_utterance(self, brain: Brain) -> str | None:
         assert self._stt is not None
+        import numpy as np
+
         first: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        audio_ring: list[np.ndarray] = []
+        audio_samples = 0
+        max_samples = 16_000 * 4  # keep last 4s for Voice ID check
+
+        def _capture_chunk(chunk):
+            nonlocal audio_samples
+            try:
+                arr = np.asarray(chunk, dtype=np.float32).reshape(-1)
+                if arr.size:
+                    audio_ring.append(arr)
+                    audio_samples += arr.size
+                    while audio_samples > max_samples and len(audio_ring) > 1:
+                        audio_samples -= audio_ring.pop(0).size
+            except Exception:
+                pass
+
+        async def _tee_source(src):
+            async for chunk in src:
+                _capture_chunk(chunk)
+                yield chunk
+
+        def _check_speaker() -> bool:
+            prefs = load_ui_prefs()
+            if not prefs.get("voice_id_enabled", True) or not audio_ring:
+                return True
+            try:
+                wav = np.concatenate(audio_ring)
+                ok, score = self._voice_id.verify(wav)
+                if not ok:
+                    emit("detail", f"Voice ID rejected (score={score:.2f})")
+                return ok
+            except Exception:
+                return True
+
+        def _apply_wake_filter(text: str) -> str | None:
+            prefs = load_ui_prefs()
+            # Wake word gates continuous mic only (explicit PTT/mic-click always listens directly)
+            if not (self.continuous and prefs.get("wake_word", False)):
+                return text
+            if time.monotonic() < self._wake_active_until:
+                self._wake_active_until = 0.0
+                return text
+            matched, rest = match_wake_word(text)
+            if not matched:
+                emit("detail", f"Wake ignored: {text[:48]}")
+                return None
+            if is_wake_only(rest):
+                self._wake_active_until = time.monotonic() + 10.0
+                emit("say", "Yes?")
+                return None
+            return rest
 
         def _maybe_voice_confirm(text: str) -> bool:
             if not self.waiting_confirm or self.confirm_future is None or self.confirm_future.done():
@@ -220,15 +277,25 @@ class PersistentWorker:
             emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
+            if not _check_speaker():
+                return
+            filtered = _apply_wake_filter(text)
+            if not filtered:
+                return
             brain.task_from_partial = True
             if not first.done():
-                first.set_result(text)
+                first.set_result(filtered)
 
         def on_final(text: str) -> None:
             emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
-            brain.add_utterance(text)
+            if not _check_speaker():
+                return
+            filtered = _apply_wake_filter(text)
+            if not filtered:
+                return
+            brain.add_utterance(filtered)
 
         pipe = VoicePipeline(
             self._stt,
@@ -238,7 +305,7 @@ class PersistentWorker:
             on_final=on_final,
             early=early_enabled(self.cfg),
         )
-        source = mic_chunks()
+        source = _tee_source(mic_chunks())
         emit("state", "listening", f"Listening ({self._stt.name})...")
 
         async def run_pipe() -> None:
