@@ -42,6 +42,7 @@ _TRAY_DIR = Path(__file__).resolve().parent
 if str(_TRAY_DIR) not in sys.path:
     sys.path.insert(0, str(_TRAY_DIR))
 
+from acoustic_wake import acoustic_wake_available, wait_for_wake_word, wake_label  # noqa: E402
 from memory_store import MemoryStore  # noqa: E402
 from orb import load_ui_prefs  # noqa: E402
 from router import SmartRouter  # noqa: E402
@@ -102,6 +103,7 @@ class PersistentWorker:
         self._router = SmartRouter(self._memory, self._skills, self._mcp, enabled=True)
         self._voice_id = VoiceID()
         self._wake_active_until = 0.0
+        self._wake_stop_event: threading.Event | None = None
 
     @staticmethod
     def _config_mtime() -> float:
@@ -162,6 +164,8 @@ class PersistentWorker:
             await self._stt.warm()
 
     def _cancel_active(self) -> None:
+        if self._wake_stop_event is not None:
+            self._wake_stop_event.set()
         if self.live_stop_event is not None:
             self.live_stop_event.set()
         if self.confirm_future is not None and not self.confirm_future.done():
@@ -206,6 +210,39 @@ class PersistentWorker:
         assert self._stt is not None
         import numpy as np
 
+        prefs0 = load_ui_prefs()
+        ac_model = str(prefs0.get("acoustic_wake_model") or "off")
+        acoustic_triggered = False
+        if self.continuous and ac_model != "off" and acoustic_wake_available(ac_model):
+            stop_ev = threading.Event()
+            self._wake_stop_event = stop_ev
+            label = wake_label(ac_model)
+            emit("state", "idle", f'Wake standby: "{label}"')
+            try:
+                score = await asyncio.to_thread(
+                    wait_for_wake_word,
+                    ac_model,
+                    stop_event=stop_ev,
+                    threshold=float(prefs0.get("acoustic_wake_threshold", 0.50)),
+                )
+            except asyncio.CancelledError:
+                stop_ev.set()
+                raise
+            finally:
+                if self._wake_stop_event is stop_ev:
+                    self._wake_stop_event = None
+            if score is None:
+                return None
+            acoustic_triggered = True
+            emit("detail", f'Acoustic wake "{label}" (score={score:.2f})')
+            try:
+                import winsound
+
+                winsound.Beep(660, 50)
+                winsound.Beep(880, 70)
+            except Exception:
+                pass
+
         first: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         audio_ring: list[np.ndarray] = []
         audio_samples = 0
@@ -231,7 +268,7 @@ class PersistentWorker:
             except Exception:
                 pass
 
-        wake_mode = self.continuous and bool(load_ui_prefs().get("wake_word", False))
+        wake_mode = (not acoustic_triggered) and self.continuous and bool(load_ui_prefs().get("wake_word", False))
         wake_gate_db = float(load_ui_prefs().get("wake_vad_db", -36.0))
 
         def _is_hallucination(txt: str) -> bool:
@@ -385,8 +422,8 @@ class PersistentWorker:
 
         pipe = VoicePipeline(
             self._stt,
-            # In wake-word mode, skip cloud addressed_to_agent so short "Hey Nandi" utterances are never silently dropped
-            None if wake_mode else self._decider,
+            # Skip cloud addressed_to_agent when wake word (acoustic or Whisper) already gated the turn
+            None if (wake_mode or acoustic_triggered) else self._decider,
             partial_every_s=self.cfg.partial_every_s,
             on_intent=on_intent,
             on_final=on_final,
@@ -694,7 +731,12 @@ class PersistentWorker:
                 self._cancel_active()
                 self.active_task = asyncio.create_task(self._run_single(text_prompt=None, mode=self.mode))
                 await self._wait_active_or_cmd()
-                if load_ui_prefs().get("wake_word", False):
+                p_after = load_ui_prefs()
+                ac_after = str(p_after.get("acoustic_wake_model") or "off")
+                if ac_after != "off" and acoustic_wake_available(ac_after):
+                    self.continuous = True
+                    emit("state", "idle", f'Wake standby: "{wake_label(ac_after)}"')
+                elif p_after.get("wake_word", False):
                     self.continuous = True
                     emit("state", "listening", 'Listening for "Hey Nandi"...')
                 else:

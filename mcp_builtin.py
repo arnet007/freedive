@@ -318,6 +318,71 @@ def _tool_code_interpreter(args: dict[str, Any]) -> str:
     return run_python_sandbox(code).full_text()
 
 
+def _tool_volume_control(args: dict[str, Any]) -> str:
+    from system_control import adjust_volume, get_volume, set_mute, set_volume
+
+    act = str(args.get("action") or "get").strip().lower()
+    val = args.get("value")
+    if act == "get":
+        lvl, muted = get_volume()
+        return f"Volume is {lvl}% ({'muted' if muted else 'unmuted'})."
+    if act == "set":
+        return set_volume(int(val if val is not None else 50))
+    if act == "up":
+        return adjust_volume(abs(int(val if val is not None else 10)))
+    if act == "down":
+        return adjust_volume(-abs(int(val if val is not None else 10)))
+    if act == "mute":
+        return set_mute(True)
+    if act == "unmute":
+        return set_mute(False)
+    if act == "toggle_mute":
+        return set_mute(None)
+    return f"Unknown volume action: {act}"
+
+
+def _tool_media_control(args: dict[str, Any]) -> str:
+    from system_control import media_action
+
+    return media_action(str(args.get("action") or "play_pause"))
+
+
+def _tool_brightness_control(args: dict[str, Any]) -> str:
+    from system_control import adjust_brightness, get_brightness, set_brightness
+
+    act = str(args.get("action") or "get").strip().lower()
+    val = args.get("value")
+    if act == "get":
+        b = get_brightness()
+        return f"Brightness is {b}%." if b is not None else "Brightness control unavailable."
+    if act == "set":
+        return set_brightness(int(val if val is not None else 50))
+    if act == "up":
+        return adjust_brightness(abs(int(val if val is not None else 15)))
+    if act == "down":
+        return adjust_brightness(-abs(int(val if val is not None else 15)))
+    return f"Unknown brightness action: {act}"
+
+
+def _tool_take_screenshot(_args: dict[str, Any]) -> str:
+    from system_control import take_screenshot
+
+    return take_screenshot(save_file=True, to_clipboard=True)
+
+
+def _tool_open_app(args: dict[str, Any]) -> str:
+    from system_control import open_app
+
+    _ok, reply = open_app(str(args.get("name") or ""))
+    return reply
+
+
+def _tool_lock_pc(_args: dict[str, Any]) -> str:
+    from system_control import lock_pc
+
+    return lock_pc()
+
+
 def _tool_system_status(_args: dict[str, Any]) -> str:
     ps = (
         "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
@@ -508,6 +573,64 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["code"],
         },
         "fn": _tool_code_interpreter,
+    },
+    {
+        "name": "volume_control",
+        "description": "Get, set (0-100), adjust (+/- delta), mute, or unmute Windows system audio volume.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "get | set | up | down | mute | unmute | toggle_mute"},
+                "value": {"type": "integer", "description": "Percent 0-100 for 'set', or step delta for 'up'/'down'."},
+            },
+            "required": ["action"],
+        },
+        "fn": _tool_volume_control,
+    },
+    {
+        "name": "media_control",
+        "description": "Control media playback across Spotify, YouTube/Chrome, VLC: play_pause, next, prev, or stop.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"action": {"type": "string", "description": "play_pause | next | prev | stop"}},
+            "required": ["action"],
+        },
+        "fn": _tool_media_control,
+    },
+    {
+        "name": "brightness_control",
+        "description": "Get, set (0-100), or adjust laptop display brightness via WMI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "get | set | up | down"},
+                "value": {"type": "integer", "description": "Percent 0-100 for 'set', or step delta for 'up'/'down'."},
+            },
+            "required": ["action"],
+        },
+        "fn": _tool_brightness_control,
+    },
+    {
+        "name": "take_screenshot",
+        "description": "Capture the primary screen, copy it to the Windows clipboard, and save PNG to Pictures\\Screenshots.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "fn": _tool_take_screenshot,
+    },
+    {
+        "name": "open_app",
+        "description": "Launch a common Windows app or user folder instantly (chrome, edge, notepad, calculator, explorer, settings, vscode, terminal, task manager, spotify, paint, photos, downloads, desktop).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "App or folder name."}},
+            "required": ["name"],
+        },
+        "fn": _tool_open_app,
+    },
+    {
+        "name": "lock_pc",
+        "description": "Lock the Windows workstation immediately.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "fn": _tool_lock_pc,
     },
     {
         "name": "system_status",

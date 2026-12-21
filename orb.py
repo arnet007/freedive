@@ -31,6 +31,7 @@ DEFAULT_UI_PREFS: dict[str, Any] = {
     "show_ghost_cursor": True,
     "smart_router": True,
     "wake_word": False,
+    "acoustic_wake_model": "off",  # off | hey_jarvis | alexa | hey_mycroft
     "voice_id_enabled": True,
     "tts_engine": "kokoro",  # kokoro (CUDA GPU) | sapi
 }
@@ -148,6 +149,8 @@ def load_ui_prefs(path: Path | None = None) -> dict[str, Any]:
                     prefs[key] = bool(raw[key])
             if raw.get("tts_engine") in ("auto", "kokoro", "sapi"):
                 prefs["tts_engine"] = str(raw["tts_engine"])
+            if raw.get("acoustic_wake_model") in ("off", "hey_jarvis", "alexa", "hey_mycroft"):
+                prefs["acoustic_wake_model"] = str(raw["acoustic_wake_model"])
             for key in ("orb_x", "orb_y"):
                 if isinstance(raw.get(key), (int, float)):
                     prefs[key] = int(raw[key])

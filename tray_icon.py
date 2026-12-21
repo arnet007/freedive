@@ -57,6 +57,10 @@ ID_TOGGLE_VOICE_ID = 1034
 ID_ENROLL_VOICE = 1035
 ID_FORGET_VOICE = 1036
 ID_EDIT_PROVIDERS = 1037
+ID_ACOUSTIC_WAKE_OFF = 1038
+ID_ACOUSTIC_WAKE_JARVIS = 1039
+ID_ACOUSTIC_WAKE_ALEXA = 1040
+ID_ACOUSTIC_WAKE_MYCROFT = 1041
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -260,6 +264,7 @@ class Win32TrayIcon:
             ghost_on,
             wake_on,
             voice_id_on,
+            acoustic_wake_model,
         ) = self.get_extra()
         profile_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
@@ -276,8 +281,18 @@ class Win32TrayIcon:
         win32gui.AppendMenu(assistant_menu, router_flag, ID_TOGGLE_ROUTER, "Smart Local Router (Ollama + Tools)")
         kokoro_flag = win32con.MF_STRING | (win32con.MF_CHECKED if kokoro_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(assistant_menu, kokoro_flag, ID_TOGGLE_KOKORO, "Kokoro Neural TTS (GPU)")
+        ac_wake_menu = win32gui.CreatePopupMenu()
+        for item_id, label, key in (
+            (ID_ACOUSTIC_WAKE_OFF, "Off", "off"),
+            (ID_ACOUSTIC_WAKE_JARVIS, 'Hey Jarvis (openWakeWord ONNX)', "hey_jarvis"),
+            (ID_ACOUSTIC_WAKE_ALEXA, 'Alexa (openWakeWord ONNX)', "alexa"),
+            (ID_ACOUSTIC_WAKE_MYCROFT, 'Hey Mycroft (openWakeWord ONNX)', "hey_mycroft"),
+        ):
+            flags = win32con.MF_STRING | (win32con.MF_CHECKED if acoustic_wake_model == key else win32con.MF_UNCHECKED)
+            win32gui.AppendMenu(ac_wake_menu, flags, item_id, label)
+        win32gui.AppendMenu(assistant_menu, win32con.MF_POPUP, ac_wake_menu, "Acoustic Wake Word (ONNX)")
         wake_flag = win32con.MF_STRING | (win32con.MF_CHECKED if wake_on else win32con.MF_UNCHECKED)
-        win32gui.AppendMenu(assistant_menu, wake_flag, ID_TOGGLE_WAKE, 'Wake Word ("Hey Nandi")')
+        win32gui.AppendMenu(assistant_menu, wake_flag, ID_TOGGLE_WAKE, 'Legacy Whisper Wake ("Hey Nandi")')
         vid_flag = win32con.MF_STRING | (win32con.MF_CHECKED if voice_id_on else win32con.MF_UNCHECKED)
         win32gui.AppendMenu(assistant_menu, vid_flag, ID_TOGGLE_VOICE_ID, "Voice ID (Only Answer Me)")
         win32gui.AppendMenu(assistant_menu, win32con.MF_STRING, ID_ENROLL_VOICE, "Enroll My Voice (3 phrases)")
@@ -375,6 +390,14 @@ class Win32TrayIcon:
             self.actions.put(("toggle_ghost", ""))
         elif cmd == ID_TOGGLE_WAKE:
             self.actions.put(("toggle_wake", ""))
+        elif cmd == ID_ACOUSTIC_WAKE_OFF:
+            self.actions.put(("set_acoustic_wake", "off"))
+        elif cmd == ID_ACOUSTIC_WAKE_JARVIS:
+            self.actions.put(("set_acoustic_wake", "hey_jarvis"))
+        elif cmd == ID_ACOUSTIC_WAKE_ALEXA:
+            self.actions.put(("set_acoustic_wake", "alexa"))
+        elif cmd == ID_ACOUSTIC_WAKE_MYCROFT:
+            self.actions.put(("set_acoustic_wake", "hey_mycroft"))
         elif cmd == ID_TOGGLE_VOICE_ID:
             self.actions.put(("toggle_voice_id", ""))
         elif cmd == ID_ENROLL_VOICE:

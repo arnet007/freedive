@@ -77,7 +77,9 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 ### 10. OpenUltron-Inspired Upgrades (`llm_router.py`, `voice_id.py`, `wake_word.py`, `ghost_cursor.py`)
 * **Free NVIDIA Nemotron + auto-failover router** ([`llm_router.py`](llm_router.py)): Chains **NVIDIA free Nemotron (`NVIDIA_API_KEY`) → OpenRouter `:free` models → OpenRouter `gemini-3.5-flash-lite` → local Ollama**, with 60 s cooldown on HTTP 429/5xx/missing keys and live MCP tool-calling support. Customize in `%USERPROFILE%\.freefall\providers.json` (tray → **Assistant → Edit Providers JSON**).
 * **Local Voice ID / speaker verification** ([`voice_id.py`](voice_id.py)): WeSpeaker ResNet34 ONNX (`voxceleb_resnet34_LM.onnx`, 25 MB, pure-numpy 80-bin Fbank) learns **your** voice locally from 3 short spoken phrases (`%USERPROFILE%\.freefall\voiceprint.npy`, never leaves your PC) and ignores TV/strangers. Enroll via tray → **Assistant → Enroll My Voice** or say *"learn my voice"*.
-* **Offline Wake Word (`"Hey Nandi"`)** ([`wake_word.py`](wake_word.py)): Gates continuous mic mode locally using `whisper:turbo` phonetic matching (handles English & Devanagari `"हे नंदी"`). Supports one-shot (*"Hey Nandi, what's the weather?"*) and wake-then-listen (*"Hey Nandi"* → *"Yes?"*). Toggle via tray → **Assistant → Wake Word ("Hey Nandi")**.
+* **True acoustic wake word (`openWakeWord` ONNX)** ([`acoustic_wake.py`](acoustic_wake.py)): Pure-`numpy` + `onnxruntime` (`CPUExecutionProvider`) streaming pipeline (`melspectrogram.onnx` → `embedding_model.onnx` → `hey_jarvis_v0.1.onnx` / `alexa_v0.1.onnx` / `hey_mycroft_v0.1.onnx`, ~<2% CPU, zero Whisper involved while idle). Plays a crisp chime on trigger, then captures one command with `whisper:turbo` + Voice ID and returns to silent standby. Select in tray → **Assistant → Acoustic Wake Word (ONNX)**.
+* **Media & system control tools** ([`system_control.py`](system_control.py)): Instant zero-vision-token Windows controls — exact CoreAudio volume get/set/adjust/mute, media play/pause/next/prev/stop, WMI laptop brightness, screenshot-to-clipboard + save, lock PC, confirm-gated sleep, and instant known-app launch (`chrome`, `vscode`, `terminal`, `settings`, `spotify`, etc.). Exposed both via instant router regexes and as MCP tools (**21** total on `freedive-core`).
+* **Offline Legacy Whisper Wake Word (`"Hey Nandi"`)** ([`wake_word.py`](wake_word.py)): Optional Whisper-transcript wake matcher (English & Devanagari `"हे नंदी"`). Toggle via tray → **Assistant → Legacy Whisper Wake ("Hey Nandi")**.
 * **Animated AI Ghost Cursor** ([`ghost_cursor.py`](ghost_cursor.py)): Capture-excluded, click-through 32-bit layered pointer cursor that smoothly glides (cubic ease-out) to each click target before fading out. Toggle via tray → **Show AI Ghost Cursor**.
 
 ---
@@ -97,7 +99,9 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `mcp_builtin.py` | Built-in zero-key MCP server (15 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox) |
+| `mcp_builtin.py` | Built-in zero-key MCP server (21 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox, volume/media/brightness/screenshot/app-launch/lock) |
+| `system_control.py` | Instant Windows CoreAudio volume, media keys, WMI brightness, screenshot, lock, confirm-gated sleep & app launcher |
+| `acoustic_wake.py` | True acoustic `openWakeWord` ONNX wake detector (`Hey Jarvis`, `Alexa`, `Hey Mycroft`) |
 | `sandbox.py` | Approval-gated, secret-scrubbed Python & PowerShell sandbox (`code_interpreter`, `shell_exec`) |
 | `llm_router.py` | Multi-provider failover router (`NVIDIA free Nemotron` → `OpenRouter :free` → `Gemini` → `Ollama`) |
 | `voice_id.py` | Local WeSpeaker ResNet34 ONNX speaker verification (`voiceprint.npy`) |

@@ -16,6 +16,7 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from acoustic_wake import acoustic_wake_available, wake_label  # noqa: E402
 from env_utils import APP_DIR as ENV_APP_DIR, RUNS_DIR, acquire_single_instance  # noqa: E402
 from ghost_cursor import GhostCursor  # noqa: E402
 from llm_router import ensure_providers_config  # noqa: E402
@@ -137,6 +138,7 @@ class FreefallTrayApp:
                 self.ghost_cursor.enabled,
                 bool(self._prefs.get("wake_word", False)),
                 bool(self._prefs.get("voice_id_enabled", True)),
+                str(self._prefs.get("acoustic_wake_model", "off")),
             ),
         )
         if self._prefs.get("compact_orb", True):
@@ -409,11 +411,38 @@ class FreefallTrayApp:
     def _toggle_wake(self) -> None:
         on = not bool(self._prefs.get("wake_word", False))
         self._prefs["wake_word"] = on
+        if on:
+            self._prefs["acoustic_wake_model"] = "off"
         save_ui_prefs(self._prefs)
-        self._detail = 'Wake word "Hey Nandi": ON' if on else 'Wake word "Hey Nandi": OFF'
+        self._detail = 'Legacy Whisper wake "Hey Nandi": ON' if on else 'Legacy Whisper wake "Hey Nandi": OFF'
         _log_app("wake", self._detail)
-        if on and not self.runner.continuous_voice:
+        if on:
             self._state = "listening"
+            self.runner.start_voice_loop()
+        self._refresh_ui()
+
+    def _set_acoustic_wake(self, model_key: str) -> None:
+        if model_key != "off" and not acoustic_wake_available(model_key):
+            msg = f"Acoustic wake model missing: {model_key}"
+            _log_app("error", msg)
+            self._detail = msg
+            self._refresh_ui()
+            return
+        self._prefs["acoustic_wake_model"] = model_key
+        if model_key != "off":
+            self._prefs["wake_word"] = False
+        save_ui_prefs(self._prefs)
+        if model_key == "off":
+            self._detail = "Acoustic wake word: OFF"
+            _log_app("wake", self._detail)
+            if self.runner.continuous_voice:
+                self.runner.stop_listening()
+                self._state = "idle"
+        else:
+            lbl = wake_label(model_key)
+            self._detail = f'Acoustic wake standby: "{lbl}" (ONNX)'
+            _log_app("wake", self._detail)
+            self._state = "idle"
             self.runner.start_voice_loop()
         self._refresh_ui()
 
@@ -596,6 +625,8 @@ class FreefallTrayApp:
                 self._toggle_ghost()
             elif action == "toggle_wake":
                 self._toggle_wake()
+            elif action == "set_acoustic_wake":
+                self._set_acoustic_wake(arg)
             elif action == "toggle_voice_id":
                 self._toggle_voice_id()
             elif action == "enroll_voice":
@@ -640,10 +671,17 @@ class FreefallTrayApp:
             ev = self.runner_events.get_nowait()
             if ev.kind == "ready":
                 self._detail = "Ready (PTT: Ctrl+Alt+P • Mic: Ctrl+Alt+M)"
-                if self._start_listening or self._prefs.get("wake_word", False):
+                ac_m = str(self._prefs.get("acoustic_wake_model", "off"))
+                if self._start_listening or self._prefs.get("wake_word", False) or ac_m != "off":
                     self._start_listening = False
                     if not self.runner.continuous_voice:
-                        self._on_toggle_mic()
+                        self.runner.start_voice_loop()
+                        if ac_m != "off":
+                            self._state = "idle"
+                            self._detail = f'Acoustic wake standby: "{wake_label(ac_m)}"'
+                        else:
+                            self._state = "listening"
+                            self._detail = 'Listening for "Hey Nandi"...'
             elif ev.kind == "state":
                 # Do NOT dismiss an active confirmation dialog when the planner streams its
                 # next command in the same turn (e.g. `press ctrl+w` followed by `done "..."`).
@@ -654,7 +692,7 @@ class FreefallTrayApp:
                 self._state = ev.text
                 if ev.extra:
                     self._detail = ev.extra
-                    if ev.text == "listening" and "Hey Nandi" in ev.extra:
+                    if (ev.text == "listening" and "Hey Nandi" in ev.extra) or (ev.text == "idle" and "Wake standby:" in ev.extra):
                         self.runner._continuous_voice = True
                 if ev.text == "acting" and ev.extra:
                     self.ghost_cursor.show_for_command(ev.extra)
@@ -686,7 +724,7 @@ class FreefallTrayApp:
                 elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:", "Voice ID ok")):
                     _log_app("filter", ev.text)
                     self.popup.add_history(ev.text)
-                elif ev.text.startswith("Wake matched:"):
+                elif ev.text.startswith(("Wake matched:", "Acoustic wake")):
                     _log_app("wake", ev.text)
                     self.popup.add_history(ev.text)
             elif ev.kind == "voice_caption":

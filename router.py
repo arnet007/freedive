@@ -20,6 +20,7 @@ from learning import format_spoken_summary, load_learning_state, promote_suggest
 from llm_router import FailoverRouter
 from memory_store import MemoryStore
 from skills_mcp import MCPManager, SkillRegistry
+from system_control import handle_control_query
 from voice_id import forget_voice, has_voiceprint
 
 _FAILOVER = FailoverRouter()
@@ -490,6 +491,11 @@ class SmartRouter:
         skill = self.skills.match(clean)
         if skill and skill.mode == "tool" and skill.tool == "system_status":
             return RouteResult(handled=True, source="skill", reply=get_system_status())
+
+        # 3b. Instant Windows media & system control (volume, media keys, brightness, screenshot, lock, known apps)
+        if ctrl := handle_control_query(clean):
+            c_src, c_reply = ctrl
+            return RouteResult(handled=True, source=c_src, reply=c_reply)
 
         # 4. Instant local tools (no GUI, no LLM cost)
         if _RE_TIME.search(clean) and not _GUI_CUES.search(clean):
