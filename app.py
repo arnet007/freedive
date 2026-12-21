@@ -640,9 +640,10 @@ class FreefallTrayApp:
             ev = self.runner_events.get_nowait()
             if ev.kind == "ready":
                 self._detail = "Ready (PTT: Ctrl+Alt+P • Mic: Ctrl+Alt+M)"
-                if self._start_listening:
+                if self._start_listening or self._prefs.get("wake_word", False):
                     self._start_listening = False
-                    self._on_toggle_mic()
+                    if not self.runner.continuous_voice:
+                        self._on_toggle_mic()
             elif ev.kind == "state":
                 # Do NOT dismiss an active confirmation dialog when the planner streams its
                 # next command in the same turn (e.g. `press ctrl+w` followed by `done "..."`).
@@ -653,6 +654,8 @@ class FreefallTrayApp:
                 self._state = ev.text
                 if ev.extra:
                     self._detail = ev.extra
+                    if ev.text == "listening" and "Hey Nandi" in ev.extra:
+                        self.runner._continuous_voice = True
                 if ev.text == "acting" and ev.extra:
                     self.ghost_cursor.show_for_command(ev.extra)
                     self.ripple.show_for_command(ev.extra)
@@ -682,6 +685,9 @@ class FreefallTrayApp:
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
                 elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:")):
                     _log_app("filter", ev.text)
+                    self.popup.add_history(ev.text)
+                elif ev.text.startswith("Wake matched:"):
+                    _log_app("wake", ev.text)
                     self.popup.add_history(ev.text)
             elif ev.kind == "voice_caption":
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()

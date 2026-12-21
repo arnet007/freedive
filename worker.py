@@ -255,10 +255,12 @@ class PersistentWorker:
                 if is_wake_only(rest):
                     if not wake_only_this_utt:
                         wake_only_this_utt = True
-                        self._wake_active_until = time.monotonic() + 10.0
+                        self._wake_active_until = time.monotonic() + 12.0
+                        emit("detail", f"Wake matched: {text[:48]}")
                         emit("say", "Yes?")
                     return None
                 self._wake_active_until = 0.0
+                emit("detail", f"Wake matched: {text[:48]}")
                 return rest
             # Prevent on_final() from consuming the wake window opened by on_intent()
             if wake_only_this_utt:
@@ -319,7 +321,10 @@ class PersistentWorker:
             early=early_enabled(self.cfg),
         )
         source = _tee_source(mic_chunks())
-        emit("state", "listening", f"Listening ({self._stt.name})...")
+        if self.continuous and load_ui_prefs().get("wake_word", False):
+            emit("state", "listening", 'Listening for "Hey Nandi"...')
+        else:
+            emit("state", "listening", f"Listening ({self._stt.name})...")
 
         async def run_pipe() -> None:
             try:
@@ -617,7 +622,11 @@ class PersistentWorker:
                 self._cancel_active()
                 self.active_task = asyncio.create_task(self._run_single(text_prompt=None, mode=self.mode))
                 await self._wait_active_or_cmd()
-                emit("state", "idle", "PTT finished")
+                if load_ui_prefs().get("wake_word", False):
+                    self.continuous = True
+                    emit("state", "listening", 'Listening for "Hey Nandi"...')
+                else:
+                    emit("state", "idle", "PTT finished")
             elif cmd == "stop_listen":
                 self.continuous = False
                 self._cancel_active()
