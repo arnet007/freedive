@@ -231,9 +231,52 @@ class PersistentWorker:
             except Exception:
                 pass
 
+        wake_mode = self.continuous and bool(load_ui_prefs().get("wake_word", False))
+        wake_gate_db = float(load_ui_prefs().get("wake_vad_db", -36.0))
+
+        def _is_hallucination(txt: str) -> bool:
+            s = (txt or "").strip()
+            if not s:
+                return True
+            # Repeated pattern hallucinations like "2-2-2-2-..." or "आप आप आप आप..."
+            if re.search(r"(.{1,6})\1{5,}", s):
+                return True
+            words = s.lower().split()
+            if len(words) >= 8 and len(set(words)) <= max(2, len(words) // 4):
+                return True
+            return False
+
         async def _tee_source(src):
+            import math
+            from collections import deque
+
+            pre_roll: deque[bytes] = deque(maxlen=10)  # ~300ms pre-roll before gate opens
+            gate_open_until = 0.0
             async for chunk in src:
                 _capture_chunk(chunk)
+                if wake_mode and isinstance(chunk, tuple) and len(chunk) == 2:
+                    pcm, rate = chunk
+                    raw = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16)
+                    if raw.size:
+                        rms = float(np.sqrt(np.mean(raw.astype(np.float32) ** 2))) / 32768.0
+                        db = 20.0 * math.log10(rms) if rms > 1e-6 else -120.0
+                    else:
+                        db = -120.0
+                    now = time.monotonic()
+                    if db >= wake_gate_db:
+                        if now > gate_open_until and pre_roll:
+                            # Flush pre-roll chunks so start of "Hey Nandi" isn't clipped
+                            for pr in pre_roll:
+                                yield (pr, rate)
+                            pre_roll.clear()
+                        gate_open_until = now + 0.70  # 700ms hangover keeps soft syllables intact
+                        yield chunk
+                    elif now <= gate_open_until:
+                        yield chunk
+                    else:
+                        pre_roll.append(pcm)
+                        yield (b"\x00" * len(pcm), rate)
+                    continue
                 yield chunk
 
         def _check_speaker() -> bool:
@@ -271,7 +314,7 @@ class PersistentWorker:
                     if norm != wake_only_text or (now - wake_only_at) > 2.0:
                         wake_only_text = norm
                         wake_only_at = now
-                        self._wake_active_until = now + 12.0
+                        self._wake_active_until = now + 22.0
                         emit("detail", f"Wake matched: {text[:48]}")
                         emit("say", "Yes?")
                     return None
@@ -289,7 +332,7 @@ class PersistentWorker:
                 self._wake_active_until = 0.0
                 wake_only_text = ""
                 return text
-            if norm != last_wake_ignored:
+            if norm != last_wake_ignored and not _is_hallucination(text):
                 last_wake_ignored = norm
                 emit("detail", f"Wake ignored: {text[:48]}")
             return None
@@ -309,7 +352,10 @@ class PersistentWorker:
             return False
 
         def on_intent(text: str) -> None:
-            emit("heard", text)
+            if _is_hallucination(text):
+                return
+            if not wake_mode:
+                emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
             filtered = _apply_wake_filter(text)
@@ -317,12 +363,17 @@ class PersistentWorker:
                 return
             if not _check_speaker():
                 return
+            if wake_mode:
+                emit("heard", filtered)
             brain.task_from_partial = True
             if not first.done():
                 first.set_result(filtered)
 
         def on_final(text: str) -> None:
-            emit("heard", text)
+            if _is_hallucination(text):
+                return
+            if not wake_mode:
+                emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
             filtered = _apply_wake_filter(text)
@@ -332,7 +383,6 @@ class PersistentWorker:
                 return
             brain.add_utterance(filtered)
 
-        wake_mode = self.continuous and bool(load_ui_prefs().get("wake_word", False))
         pipe = VoicePipeline(
             self._stt,
             # In wake-word mode, skip cloud addressed_to_agent so short "Hey Nandi" utterances are never silently dropped

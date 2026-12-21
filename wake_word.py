@@ -12,19 +12,19 @@ _NANDI_ALT = (
     r"(?:nandiya|nandiye|nandia|nandya|nandhi|nandini|nandie|nandee|nandi|"
     r"nandy|nanti|nandi's|nundiya|nundee|nundy|nande|nan\s+di|nan\s+dee|non\s+di)"
 )
-_GREETINGS = {"hey", "hay", "hi", "he", "a", "oh", "ah", "um", "uh", "ok", "okay", "yo", "ini", "eh", "aye", "ey"}
+_GREETINGS = {"hey", "hay", "hi", "he", "a", "oh", "ah", "um", "uh", "ok", "okay", "yo", "ya", "ye", "yeah", "ini", "eh", "aye", "ey"}
 _WAKE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(
-        rf"^(?:[\s,.\-!\"']*)(?:oh|ah|um|uh|hey|hay|hi|he|a|ok|okay|yo|ini|eh|aye|ey)?[\s,.\-]*"
+        rf"^(?:[\s,.\-!\"']*)(?:oh|ah|um|uh|hey|hay|hi|he|a|ok|okay|yo|ya|ye|yeah|ini|eh|aye|ey)?[\s,.\-]*"
         rf"{_NANDI_ALT}(?:'s)?\b[\s,.\-:!\"'?]*",
         re.I,
     ),
     re.compile(
-        rf"\b(?:hey|hay|hi|he|ok|okay|ini)\s+{_NANDI_ALT}(?:'s)?\b[\s,.\-:!\"'?]*",
+        rf"\b(?:hey|hay|hi|he|ok|okay|ya|ye|yeah|ini)\s+{_NANDI_ALT}(?:'s)?\b[\s,.\-:!\"'?]*",
         re.I,
     ),
     # Devanagari transcription if Whisper auto-detects Hindi ("हे नंदी" / "नंदिया" / "नंदी")
-    re.compile(r"^(?:हे|हाय|हलो|ओ|अरे)?\s*(?:नंदिया|नांदी|नंदी|नंती)[\s,।\-:!?]*"),
+    re.compile(r"^(?:हे|हाय|हलो|ओ|अरे|या)?\s*(?:नंदिया|नांदी|नंदी|नंती)[\s,।\-:!?]*"),
 ]
 
 
