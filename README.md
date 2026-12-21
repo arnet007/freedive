@@ -70,6 +70,9 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
   * **PDF reader** (`pdf_read`): page-by-page extraction via `pypdf` with `[file.pdf p.N]` citations.
   * **Knowledge index** (`kb_index`, `kb_search`): incremental SQLite FTS5 index at `%USERPROFILE%\.freefall\knowledge.sqlite` with BM25 search and citations across PDFs, Markdown, TXT, Python, HTML, and CSV (skips `.env`/keys/`.venv`/`node_modules`).
   * **Multi-hop web research** (`deep_research`): plans 2–3 focused queries, fetches top web pages in parallel, writes a numbered cited Markdown brief to `%USERPROFILE%\.freefall\research\`, and speaks a crisp 2-sentence summary. Open via tray → **Assistant → Open Research Folder**.
+* **Code / Shell sandbox** ([`sandbox.py`](sandbox.py)):
+  * Safe direct execution of Python (`python: <code>`) and PowerShell (`shell: <cmd>`) inside an isolated working directory (`%USERPROFILE%\.freefall\sandbox_work`), with API keys/secrets scrubbed from child env, `15 s` timeout, hard blocks for destructive commands, and **`LIVE+ASK` / `Always` (`Alt+A`)** approval gating.
+  * Exposed as read-only MCP tools `shell_exec` and `code_interpreter` (**15** total tools on `freedive-core`); mutating commands always require explicit confirmation.
 
 ---
 
@@ -88,7 +91,8 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `mcp_builtin.py` | Built-in zero-key MCP server (13 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research) |
+| `mcp_builtin.py` | Built-in zero-key MCP server (15 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox) |
+| `sandbox.py` | Approval-gated, secret-scrubbed Python & PowerShell sandbox (`code_interpreter`, `shell_exec`) |
 | `research/` | PDF reader (`pypdf`), SQLite FTS5 knowledge index, and multi-hop cited web research |
 | `learning/` | Trace miner, cost/latency/energy estimator, routing tuner, and skill suggester (`python -m learning`) |
 | `live_bridge.py` | Windows adapter for Freefall `LiveAgent` realtime voice + `ax.query` |

@@ -55,6 +55,9 @@ def normalize_approval_pattern(confirm_text: str) -> str:
                 return f"{verb} {btn} ({reason})"
         return f"{verb} {btn}"
 
+    if core.lower().startswith(("shell:", "python:")):
+        return core.lower()[:80]
+
     return core.lower()[:80]
 
 

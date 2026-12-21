@@ -80,6 +80,8 @@ _RE_LEARNING = re.compile(
 _RE_PROMOTE_SKILL = re.compile(r"^(?:promote|save|accept|install)\s+skill\s+([a-zA-Z0-9_-]+)$", re.I)
 _RE_DEEP_RESEARCH = re.compile(r"^(?:deep\s+research(?:\s+(?:on|about))?|research\s+with\s+citations(?:\s+(?:on|about))?)\s+(.+)$", re.I)
 _RE_KB_INDEX = re.compile(r"^index\s+(?:my\s+)?(.+?)(?:\s+folder)?$", re.I)
+_RE_RUN_PYTHON = re.compile(r"^(?:run\s+python|execute\s+python|python)\s*[: ]\s*(.+)$", re.I | re.S)
+_RE_RUN_SHELL = re.compile(r"^(?:run\s+(?:command|shell|powershell)|execute\s+(?:command|shell)|shell|powershell)\s*[: ]\s*(.+)$", re.I)
 
 _BIN_OPS: dict[type[ast.operator], Any] = {
     ast.Add: operator.add,
@@ -442,6 +444,36 @@ class SmartRouter:
                     reply=f"Indexed {res['indexed']} files ({res['chunks']} chunks). Total index has {st['files']} files.",
                 )
 
+        # 1d. Code / Shell Sandbox (approval-gated via app.py confirm dialog!)
+        if m := _RE_RUN_PYTHON.match(clean):
+            code = m.group(1).strip()
+            from sandbox import check_python_safety
+
+            allowed, read_only, reason = check_python_safety(code)
+            if not allowed:
+                return RouteResult(handled=True, source="sandbox:blocked", reply=reason)
+            payload = {
+                "kind": "python",
+                "code": code,
+                "read_only": read_only,
+                "prompt": f"[confirm] python: {code[:90]} ({reason}). Allow?",
+            }
+            return RouteResult(handled=True, source="sandbox_confirm", reply=json.dumps(payload))
+        if m := _RE_RUN_SHELL.match(clean):
+            cmd = m.group(1).strip()
+            from sandbox import check_shell_safety
+
+            allowed, read_only, reason = check_shell_safety(cmd)
+            if not allowed:
+                return RouteResult(handled=True, source="sandbox:blocked", reply=reason)
+            payload = {
+                "kind": "shell",
+                "code": cmd,
+                "read_only": read_only,
+                "prompt": f"[confirm] shell: {cmd[:90]} ({reason}). Allow?",
+            }
+            return RouteResult(handled=True, source="sandbox_confirm", reply=json.dumps(payload))
+
         # 2. Explicit MCP call: "mcp <server> <tool> {json}"
         if m := _RE_MCP_CALL.match(clean):
             srv, tool_name, raw_args = m.group(1), m.group(2), m.group(3)
@@ -495,7 +527,11 @@ class SmartRouter:
         # Direct local wallpaper requests (no URL / browser needed) go straight to MCP set_wallpaper!
         local_wallpaper = bool(
             re.search(r"\bwallpaper\b", clean, re.I)
-            and not re.search(r"https?://|\b(?:chrome|edge|firefox|browser|website|webiste|site|page|this\s+image)\b", clean, re.I)
+            and not re.search(
+                r"https?://|\.(?:com|org|net|in|io|co)\b|\b(?:go\s+to|chrome|edge|firefox|browser|website|webiste|site|page|this\s+image)\b",
+                clean,
+                re.I,
+            )
         )
         explicit_gui = bool(
             re.search(

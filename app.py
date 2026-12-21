@@ -70,6 +70,7 @@ class FreefallTrayApp:
         self._prefs = load_ui_prefs()
         self._confirm_pending = False
         self._pending_confirm_text = ""
+        self._pending_sandbox: dict | None = None
         self._route_gen = 0
 
         self.memory = MemoryStore()
@@ -198,7 +199,10 @@ class FreefallTrayApp:
             if gen != self._route_gen:
                 _log_app("route", f"stale reply dropped ({dt:.0f}ms): {text}")
                 return
-            if res.handled:
+            if res.handled and res.source == "sandbox_confirm":
+                _log_app("sandbox", f"requesting approval: {res.reply[:120]}")
+                self.runner_events.put(RunnerEvent("sandbox_confirm", res.reply, res.source))
+            elif res.handled:
                 _log_app("route", f"[{res.source}] ({dt:.0f}ms) {res.reply}")
                 self.runner_events.put(RunnerEvent("local_reply", res.reply, res.source))
             else:
@@ -278,19 +282,52 @@ class FreefallTrayApp:
             self._confirm_pending = False
             self.tray.set_confirm_hotkeys(False)
         self._pending_confirm_text = ""
+        self._pending_sandbox = None
         self.overlay.hide_confirm()
         self.popup.hide_confirmation()
 
     def _on_confirm(self, approve: bool) -> None:
+        sb = self._pending_sandbox
         self._clear_confirm_ui()
+        if sb is not None:
+            if approve:
+                self._exec_sandbox_async(sb["kind"], sb["code"])
+            else:
+                self._state = "listening" if self.runner.continuous_voice else "idle"
+                self._detail = f"Denied {sb['kind']}"
+                _log_app("sandbox", f"denied {sb['kind']}: {sb['code'][:80]}")
+                self._refresh_ui()
+            return
         self.runner.send_confirmation(approve)
 
     def _on_always_confirm(self) -> None:
-        if self._pending_confirm_text:
-            pat = self.memory.always_allow(self._pending_confirm_text)
+        sb = self._pending_sandbox
+        pat_source = self._pending_confirm_text
+        if pat_source:
+            pat = self.memory.always_allow(pat_source)
             if pat:
+                _log_app("confirm", f"saved always-allow rule: {pat}")
                 self.popup.add_history(f"Always allowed: {pat}")
+        if sb is not None:
+            self._clear_confirm_ui()
+            self._exec_sandbox_async(sb["kind"], sb["code"])
+            return
         self._on_confirm(True)
+
+    def _exec_sandbox_async(self, kind: str, code: str) -> None:
+        self._state = "thinking"
+        self._detail = f"Running {kind}..."
+        self._refresh_ui()
+
+        def _job() -> None:
+            from sandbox import run_python_sandbox, run_shell_sandbox
+
+            res = run_python_sandbox(code) if kind == "python" else run_shell_sandbox(code)
+            summary = res.spoken_summary()
+            _log_app("sandbox", f"{kind} ok={res.ok} ({res.elapsed_ms}ms): {summary[:140]}")
+            self.runner_events.put(RunnerEvent("local_reply", summary, f"sandbox:{kind}"))
+
+        threading.Thread(target=_job, daemon=True).start()
 
     def _refresh_balance_async(self, notify_popup: bool = False) -> None:
         self._balance_text = "OpenRouter: checking..."
@@ -504,7 +541,11 @@ class FreefallTrayApp:
                     self._start_listening = False
                     self._on_toggle_mic()
             elif ev.kind == "state":
-                if self._confirm_pending and ev.text != "confirm":
+                # Do NOT dismiss an active confirmation dialog when the planner streams its
+                # next command in the same turn (e.g. `press ctrl+w` followed by `done "..."`).
+                if self._confirm_pending and ev.text in ("acting", "thinking"):
+                    continue
+                if self._confirm_pending and ev.text in ("idle", "listening"):
                     self._clear_confirm_ui()
                 self._state = ev.text
                 if ev.extra:
@@ -546,6 +587,39 @@ class FreefallTrayApp:
                 self._state = "thinking"
                 self._detail = f"Running: {ev.extra or ev.text}"
                 self.runner.run_text(ev.text)
+            elif ev.kind == "sandbox_confirm":
+                try:
+                    info = json.loads(ev.text)
+                except Exception:
+                    continue
+                kind = str(info.get("kind") or "shell")
+                code = str(info.get("code") or "")
+                prompt = str(info.get("prompt") or f"[confirm] {kind}: {code[:80]}")
+                auto_ok, pat = self.memory.is_auto_allowed(prompt)
+                if self.runner.mode == "dry_run":
+                    msg = f"[DRY-RUN] Would run {kind}: {code[:80]}"
+                    _log_app("sandbox", msg)
+                    self.popup.add_history(msg)
+                    self.overlay.show_caption(msg)
+                    self.speaker.say(msg)
+                    continue
+                if auto_ok or (self.runner.mode == "live_noconfirm" and bool(info.get("read_only"))):
+                    _log_app("sandbox", f"auto-run {kind} ({'rule:' + pat if auto_ok else 'read-only'})")
+                    self._exec_sandbox_async(kind, code)
+                    continue
+                _log_app("confirm", prompt)
+                self._state = "confirm"
+                self._detail = "Approve sandbox run (Alt+Y / Alt+A / Alt+N)"
+                self._confirm_pending = True
+                self._pending_confirm_text = prompt
+                self._pending_sandbox = {"kind": kind, "code": code}
+                self.tray.set_confirm_hotkeys(True)
+                self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
+                self.overlay.show_confirm(prompt, None, self._on_confirm, on_always=self._on_always_confirm)
+                self.popup.add_history(prompt)
+                if not self._prefs.get("compact_orb", True):
+                    self.popup.show_confirmation(prompt, pop_open=True)
+                self.speaker.say("Confirmation needed.")
             elif ev.kind == "confirm":
                 auto_ok, pat = self.memory.is_auto_allowed(ev.text)
                 if auto_ok:

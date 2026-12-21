@@ -202,14 +202,32 @@ class PersistentWorker:
         assert self._stt is not None
         first: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
 
+        def _maybe_voice_confirm(text: str) -> bool:
+            if not self.waiting_confirm or self.confirm_future is None or self.confirm_future.done():
+                return False
+            low = (text or "").strip().lower()
+            if re.match(r"^(?:yes|yeah|yep|allow|approve|confirm|go ahead|okay|ok|do it)\b", low):
+                self.confirm_future.set_result(True)
+                emit("state", "acting", "Voice approved")
+                return True
+            if re.match(r"^(?:no|nope|deny|don't|do not|cancel|stop|abort|reject)\b", low):
+                self.confirm_future.set_result(False)
+                emit("state", "idle", "Voice denied")
+                return True
+            return False
+
         def on_intent(text: str) -> None:
             emit("heard", text)
+            if _maybe_voice_confirm(text):
+                return
             brain.task_from_partial = True
             if not first.done():
                 first.set_result(text)
 
         def on_final(text: str) -> None:
             emit("heard", text)
+            if _maybe_voice_confirm(text):
+                return
             brain.add_utterance(text)
 
         pipe = VoicePipeline(

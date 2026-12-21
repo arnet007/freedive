@@ -47,16 +47,17 @@ def _apply_exstyle(win: tk.Toplevel, *, click_through: bool, rounded: bool = Fal
         u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
         hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
         ex = u32.GetWindowLongPtrW(hwnd, _GWL_EXSTYLE)
-        flags = _WS_EX_LAYERED | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW
+        flags = _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW
         if click_through:
-            flags |= _WS_EX_TRANSPARENT
-            u32.SetWindowLongPtrW(hwnd, _GWL_EXSTYLE, ex | flags)
+            u32.SetWindowLongPtrW(hwnd, _GWL_EXSTYLE, ex | _WS_EX_LAYERED | _WS_EX_TRANSPARENT | flags)
         else:
             u32.SetWindowLongPtrW(hwnd, _GWL_EXSTYLE, (ex | flags) & ~_WS_EX_TRANSPARENT)
         u32.SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE)
         if rounded:
             pref = ctypes.c_int(2)  # DWMWCP_ROUND
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        # Always assert HWND_TOPMOST (-1) with SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED
+        u32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040)
     except Exception:
         pass
 
@@ -519,8 +520,10 @@ class ScreenOverlay:
 
         self._cfm_win.geometry(f"{w}x{h}+{x}+{y}")
         self._cfm_win.deiconify()
+        self._cfm_win.attributes("-topmost", True)
         self._cfm_win.lift()
         _apply_exstyle(self._cfm_win, click_through=False, rounded=True)
+        self._cfm_win.update_idletasks()
 
     def _emit_confirm(self, approve: bool) -> None:
         cb = self._cfm_cb

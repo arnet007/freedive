@@ -18,6 +18,7 @@ if str(_TRAY_DIR) not in sys.path:
     sys.path.insert(0, str(_TRAY_DIR))
 
 from research import KnowledgeBase, read_pdf_range, run_deep_research  # noqa: E402
+from sandbox import check_python_safety, check_shell_safety, run_python_sandbox, run_shell_sandbox  # noqa: E402
 
 _BLOCKED_NAMES = frozenset({".env", "id_rsa", "id_ed25519", "credentials.json", "cookies", "login data"})
 _ALLOWED_ROOTS = [
@@ -297,6 +298,26 @@ def _tool_deep_research(args: dict[str, Any]) -> str:
     return f"{res['summary']}{src_note}{path_note}"
 
 
+def _tool_shell_exec(args: dict[str, Any]) -> str:
+    cmd = str(args.get("command") or "").strip()
+    allowed, read_only, reason = check_shell_safety(cmd)
+    if not allowed:
+        return f"Blocked: {reason}"
+    if not read_only:
+        return f"Approval required: run '{cmd}' explicitly via 'shell: {cmd}' in Freedive."
+    return run_shell_sandbox(cmd).full_text()
+
+
+def _tool_code_interpreter(args: dict[str, Any]) -> str:
+    code = str(args.get("code") or "").strip()
+    allowed, read_only, reason = check_python_safety(code)
+    if not allowed:
+        return f"Blocked: {reason}"
+    if not read_only:
+        return f"Approval required: run mutating Python explicitly via 'python: {code}' in Freedive."
+    return run_python_sandbox(code).full_text()
+
+
 def _tool_system_status(_args: dict[str, Any]) -> str:
     ps = (
         "$cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;"
@@ -467,6 +488,26 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["topic"],
         },
         "fn": _tool_deep_research,
+    },
+    {
+        "name": "shell_exec",
+        "description": "Execute a safe read-only PowerShell command (e.g. Get-Date, git status, dir, whoami) in an isolated secret-scrubbed sandbox. Mutating commands require explicit user confirmation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"command": {"type": "string", "description": "PowerShell command to execute."}},
+            "required": ["command"],
+        },
+        "fn": _tool_shell_exec,
+    },
+    {
+        "name": "code_interpreter",
+        "description": "Execute pure read-only Python code in an isolated (-I, secret-scrubbed) sandbox and return stdout. Code with file/network/subprocess side effects requires explicit user confirmation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"code": {"type": "string", "description": "Python snippet to run."}},
+            "required": ["code"],
+        },
+        "fn": _tool_code_interpreter,
     },
     {
         "name": "system_status",
