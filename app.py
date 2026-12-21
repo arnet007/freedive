@@ -680,6 +680,9 @@ class FreefallTrayApp:
                     self.ghost_cursor.show_for_command(ev.text)
                     self.ripple.show_for_command(ev.text)
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
+                elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:")):
+                    _log_app("filter", ev.text)
+                    self.popup.add_history(ev.text)
             elif ev.kind == "voice_caption":
                 self.overlay.top_anchor_y = self.orb.bottom_anchor_y()
                 self.overlay.show_caption(ev.text)

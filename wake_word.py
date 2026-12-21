@@ -7,18 +7,22 @@ import re
 DEFAULT_WAKE_PHRASE = "Hey Nandi"
 
 # Covers common Whisper phonetic transcriptions of "Hey Nandi" (English & Indian English)
+_NANDI_ALT = (
+    r"(?:nandiya|nandiye|nandia|nandya|nandhi|nandini|nandie|nandee|nandi|"
+    r"nandy|nundiya|nundee|nundy|nande|nan\s+di|nan\s+dee|non\s+di)"
+)
 _WAKE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(
-        r"^(?:[\s,.\-!]*)(?:hey|hay|hi|he|a|ok|okay|yo)?[\s,.\-]*"
-        r"(?:nandi|nandy|nandie|nandee|nundy|nundee|nande|nan\s+di|nandi\.|nandi,)\b[\s,.\-:!]*",
+        rf"^(?:[\s,.\-!\"']*)(?:oh|ah|um|uh|hey|hay|hi|he|a|ok|okay|yo)?[\s,.\-]*"
+        rf"{_NANDI_ALT}(?:'s)?\b[\s,.\-:!\"']*",
         re.I,
     ),
     re.compile(
-        r"\b(?:hey|hay|hi)\s+(?:nandi|nandy|nandie|nandee|nundy|nundee|nande|nan\s+di)\b[\s,.\-:!]*",
+        rf"\b(?:hey|hay|hi|he|ok|okay)\s+{_NANDI_ALT}(?:'s)?\b[\s,.\-:!\"']*",
         re.I,
     ),
-    # Devanagari transcription if Whisper auto-detects Hindi ("हे नंदी" / "नंदी")
-    re.compile(r"^(?:हे|हाय|हलो)?\s*नंदी[\s,।\-:!]*"),
+    # Devanagari transcription if Whisper auto-detects Hindi ("हे नंदी" / "नंदिया" / "नंदी")
+    re.compile(r"^(?:हे|हाय|हलो|ओ|अरे)?\s*(?:नंदिया|नांदी|नंदी)[\s,।\-:!]*"),
 ]
 
 

@@ -241,23 +241,36 @@ class PersistentWorker:
             except Exception:
                 return True
 
+        wake_only_this_utt = False
+        last_wake_ignored = ""
+
         def _apply_wake_filter(text: str) -> str | None:
+            nonlocal wake_only_this_utt, last_wake_ignored
             prefs = load_ui_prefs()
             # Wake word gates continuous mic only (explicit PTT/mic-click always listens directly)
             if not (self.continuous and prefs.get("wake_word", False)):
                 return text
+            matched, rest = match_wake_word(text)
+            if matched:
+                if is_wake_only(rest):
+                    if not wake_only_this_utt:
+                        wake_only_this_utt = True
+                        self._wake_active_until = time.monotonic() + 10.0
+                        emit("say", "Yes?")
+                    return None
+                self._wake_active_until = 0.0
+                return rest
+            # Prevent on_final() from consuming the wake window opened by on_intent()
+            if wake_only_this_utt:
+                return None
             if time.monotonic() < self._wake_active_until:
                 self._wake_active_until = 0.0
                 return text
-            matched, rest = match_wake_word(text)
-            if not matched:
+            norm = text.strip().lower()
+            if norm != last_wake_ignored:
+                last_wake_ignored = norm
                 emit("detail", f"Wake ignored: {text[:48]}")
-                return None
-            if is_wake_only(rest):
-                self._wake_active_until = time.monotonic() + 10.0
-                emit("say", "Yes?")
-                return None
-            return rest
+            return None
 
         def _maybe_voice_confirm(text: str) -> bool:
             if not self.waiting_confirm or self.confirm_future is None or self.confirm_future.done():

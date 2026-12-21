@@ -22,9 +22,10 @@ DEFAULT_PROVIDERS_CONFIG: dict[str, Any] = {
             "name": "nvidia-nemotron",
             "base_url": "https://integrate.api.nvidia.com/v1",
             "api_key_env": "NVIDIA_API_KEY",
-            "model": "nvidia/llama-3.1-nemotron-nano-8b-v1",
+            "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
             "tools": True,
             "timeout_s": 10.0,
+            "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
         },
         {
             "name": "openrouter-free-nemotron",
@@ -187,13 +188,16 @@ class FailoverRouter:
                 "max_tokens": max_tokens,
                 "messages": messages,
             }
+            extra_body = entry.get("extra_body")
+            if isinstance(extra_body, dict):
+                body.update(extra_body)
             if tools and supports_tools:
                 body["tools"] = tools
                 body["tool_choice"] = "auto"
 
             try:
                 r = httpx.post(f"{base_url}/chat/completions", headers=headers, json=body, timeout=timeout_s)
-                if r.status_code in (402, 404, 429) or r.status_code >= 500:
+                if r.status_code in (402, 404, 410, 429) or r.status_code >= 500:
                     # Cool down temporarily so subsequent calls stay snappy
                     self._cooldowns[name] = time.monotonic() + self.cooldown_s
                     self.last_errors.append(f"{name}: HTTP {r.status_code}")
