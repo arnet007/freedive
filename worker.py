@@ -214,7 +214,15 @@ class PersistentWorker:
         def _capture_chunk(chunk):
             nonlocal audio_samples
             try:
-                arr = np.asarray(chunk, dtype=np.float32).reshape(-1)
+                if isinstance(chunk, tuple) and len(chunk) == 2:
+                    pcm, rate = chunk
+                    raw = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768.0
+                    if raw.size and int(rate) != 16_000 and int(rate) > 0:
+                        at = np.arange(int(raw.size * 16_000 / int(rate))) * (int(rate) / 16_000)
+                        raw = np.interp(at, np.arange(raw.size), raw).astype(np.float32)
+                    arr = raw
+                else:
+                    arr = np.asarray(chunk, dtype=np.float32).reshape(-1)
                 if arr.size:
                     audio_ring.append(arr)
                     audio_samples += arr.size
@@ -237,38 +245,50 @@ class PersistentWorker:
                 ok, score = self._voice_id.verify(wav)
                 if not ok:
                     emit("detail", f"Voice ID rejected (score={score:.2f})")
+                else:
+                    emit("detail", f"Voice ID ok (score={score:.2f})")
                 return ok
             except Exception:
                 return True
 
-        wake_only_this_utt = False
+        wake_only_text = ""
+        wake_only_at = 0.0
         last_wake_ignored = ""
+        last_wake_matched = ""
+        last_wake_matched_at = 0.0
 
         def _apply_wake_filter(text: str) -> str | None:
-            nonlocal wake_only_this_utt, last_wake_ignored
+            nonlocal wake_only_text, wake_only_at, last_wake_ignored, last_wake_matched, last_wake_matched_at
             prefs = load_ui_prefs()
             # Wake word gates continuous mic only (explicit PTT/mic-click always listens directly)
             if not (self.continuous and prefs.get("wake_word", False)):
                 return text
+            norm = text.strip().lower()
+            now = time.monotonic()
             matched, rest = match_wake_word(text)
             if matched:
                 if is_wake_only(rest):
-                    if not wake_only_this_utt:
-                        wake_only_this_utt = True
-                        self._wake_active_until = time.monotonic() + 12.0
+                    if norm != wake_only_text or (now - wake_only_at) > 2.0:
+                        wake_only_text = norm
+                        wake_only_at = now
+                        self._wake_active_until = now + 12.0
                         emit("detail", f"Wake matched: {text[:48]}")
                         emit("say", "Yes?")
                     return None
                 self._wake_active_until = 0.0
-                emit("detail", f"Wake matched: {text[:48]}")
+                wake_only_text = ""
+                if norm != last_wake_matched or (now - last_wake_matched_at) > 2.0:
+                    last_wake_matched = norm
+                    last_wake_matched_at = now
+                    emit("detail", f"Wake matched: {text[:48]}")
                 return rest
-            # Prevent on_final() from consuming the wake window opened by on_intent()
-            if wake_only_this_utt:
+            # Only suppress the duplicate on_final() of the exact wake-only utterance, never the follow-up command
+            if wake_only_text and norm == wake_only_text and (now - wake_only_at) <= 2.0:
                 return None
-            if time.monotonic() < self._wake_active_until:
+            if now < self._wake_active_until:
                 self._wake_active_until = 0.0
+                wake_only_text = ""
                 return text
-            norm = text.strip().lower()
             if norm != last_wake_ignored:
                 last_wake_ignored = norm
                 emit("detail", f"Wake ignored: {text[:48]}")
@@ -292,10 +312,10 @@ class PersistentWorker:
             emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
-            if not _check_speaker():
-                return
             filtered = _apply_wake_filter(text)
             if not filtered:
+                return
+            if not _check_speaker():
                 return
             brain.task_from_partial = True
             if not first.done():
@@ -305,23 +325,25 @@ class PersistentWorker:
             emit("heard", text)
             if _maybe_voice_confirm(text):
                 return
-            if not _check_speaker():
-                return
             filtered = _apply_wake_filter(text)
             if not filtered:
                 return
+            if not _check_speaker():
+                return
             brain.add_utterance(filtered)
 
+        wake_mode = self.continuous and bool(load_ui_prefs().get("wake_word", False))
         pipe = VoicePipeline(
             self._stt,
-            self._decider,
+            # In wake-word mode, skip cloud addressed_to_agent so short "Hey Nandi" utterances are never silently dropped
+            None if wake_mode else self._decider,
             partial_every_s=self.cfg.partial_every_s,
             on_intent=on_intent,
             on_final=on_final,
             early=early_enabled(self.cfg),
         )
         source = _tee_source(mic_chunks())
-        if self.continuous and load_ui_prefs().get("wake_word", False):
+        if wake_mode:
             emit("state", "listening", 'Listening for "Hey Nandi"...')
         else:
             emit("state", "listening", f"Listening ({self._stt.name})...")

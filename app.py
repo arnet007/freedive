@@ -683,7 +683,7 @@ class FreefallTrayApp:
                     self.ghost_cursor.show_for_command(ev.text)
                     self.ripple.show_for_command(ev.text)
                     self.popup.add_history(ev.text.removeprefix("Live act: "))
-                elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:")):
+                elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:", "Voice ID ok")):
                     _log_app("filter", ev.text)
                     self.popup.add_history(ev.text)
                 elif ev.text.startswith("Wake matched:"):
