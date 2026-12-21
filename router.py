@@ -526,14 +526,29 @@ class SmartRouter:
         wants_mcp = bool(self.mcp.tools) and bool(_NATURAL_MCP_CUES.search(clean))
         wants_qa = bool(_LOCAL_QA_STARTS.match(clean))
         # Allow explicit "open chrome" etc. to always stay GUI; ignore "open-jarvis" or "open issues"
-        # Direct local wallpaper requests (no URL / browser needed) go straight to MCP set_wallpaper!
-        local_wallpaper = bool(
-            re.search(r"\bwallpaper\b", clean, re.I)
-            and not re.search(
-                r"https?://|\.(?:com|org|net|in|io|co)\b|\b(?:go\s+to|chrome|edge|firefox|browser|website|webiste|site|page|this\s+image)\b",
+        # Direct local wallpaper requests ONLY when user explicitly names a local file or Downloads/latest/newest.
+        # Deictic requests ("set that/this image/it as my wallpaper", "download...") ALWAYS go to the GUI agent.
+        _wp_mentions_remote_or_ui = bool(
+            re.search(
+                r"https?://|\.(?:com|org|net|in|io|co)\b|"
+                r"\b(?:go\s+to|chrome|edge|firefox|browser|website|webiste|site|page|tab|screen|"
+                r"download|save|open|visible|showing|current(?:ly)?|"
+                r"(?:this|that|the)\s+(?:image|picture|photo|pic|one)|set\s+it\s+as)\b",
                 clean,
                 re.I,
             )
+        )
+        _wp_mentions_local = bool(
+            re.search(
+                r"[A-Za-z]:\\|\.(?:jpe?g|png|webp|bmp)\b|\b(?:downloads?|latest|newest|last|recent)\b",
+                clean,
+                re.I,
+            )
+        )
+        local_wallpaper = bool(
+            re.search(r"\bwallpaper\b", clean, re.I)
+            and _wp_mentions_local
+            and not _wp_mentions_remote_or_ui
         )
         explicit_gui = bool(
             re.search(
