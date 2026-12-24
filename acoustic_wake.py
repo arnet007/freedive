@@ -13,6 +13,7 @@ import numpy as np
 RATE = 16_000
 FRAME_SAMPLES = 1280  # 80 ms per openWakeWord step
 DEFAULT_THRESHOLD = 0.42
+DEFAULT_MIC_GAIN = 3.0
 
 WAKEWORD_DIR = Path.home() / ".freefall" / "models" / "wakeword"
 MEL_MODEL = WAKEWORD_DIR / "melspectrogram.onnx"
@@ -152,12 +153,15 @@ def wait_for_wake_word(
     *,
     stop_event: threading.Event,
     threshold: float = DEFAULT_THRESHOLD,
+    gain: float = DEFAULT_MIC_GAIN,
     on_detect: Callable[[float], None] | None = None,
     on_debug: Callable[[str], None] | None = None,
     device: int | None = None,
 ) -> float | None:
     """Block listening on default mic using openWakeWord ONNX until wake word fires or stop_event is set.
 
+    Applies peak-safe quiet-mic gain (default 3.0x, soft-capped at 0.92 peak) so built-in laptop mics
+    reach openWakeWord's expected loudness without clipping louder speech.
     Returns the peak detection score on trigger, or None if cancelled.
     """
     import sounddevice as sd
@@ -167,11 +171,12 @@ def wait_for_wake_word(
     hit_ev = threading.Event()
     last_dbg = [0.0]
     err_logged = [False]
+    safe_gain = max(1.0, min(8.0, float(gain)))
 
     try:
         dev_info = sd.query_devices(device=device, kind="input")
         if on_debug is not None:
-            on_debug(f'Wake mic: {dev_info["name"]} (thr={threshold:.2f})')
+            on_debug(f'Wake mic: {dev_info["name"]} (thr={threshold:.2f}, gain={safe_gain:.1f}x)')
     except Exception as exc:
         if on_debug is not None:
             on_debug(f"Wake mic query failed: {exc}")
@@ -180,7 +185,11 @@ def wait_for_wake_word(
         if stop_event.is_set() or hit_ev.is_set():
             return
         try:
-            pcm = (np.clip(indata[:, 0], -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+            sig = np.asarray(indata[:, 0], dtype=np.float32)
+            peak = float(np.max(np.abs(sig))) if sig.size else 0.0
+            eff_gain = min(safe_gain, 0.92 / peak) if peak > 1e-4 else 1.0
+            boosted = np.clip(sig * eff_gain, -1.0, 1.0)
+            pcm = (boosted * 32767.0).astype(np.int16).tobytes()
             fired, score = det.process_pcm16(pcm, RATE)
             if fired:
                 hit_score.append(score)

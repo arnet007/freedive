@@ -248,6 +248,7 @@ class PersistentWorker:
                         ac_model,
                         stop_event=stop_ev,
                         threshold=float(prefs0.get("acoustic_wake_threshold", 0.42)),
+                        gain=float(prefs0.get("acoustic_wake_gain", 3.0)),
                         on_debug=lambda s: emit("detail", s),
                     )
                     if score is None:
