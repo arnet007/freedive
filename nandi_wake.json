@@ -1,0 +1,31 @@
+{
+  "wake": [
+    "hey nandi",
+    "hi nandi",
+    "ok nandi",
+    "okay nandi",
+    "hello nandi",
+    "hey nandee",
+    "hey nandy",
+    "ok nandee"
+  ],
+  "commands": {
+    "open chrome": ["open chrome", "open browser"],
+    "open notepad": ["open notepad"],
+    "open calculator": ["open calculator"],
+    "new tab": ["new tab", "open new tab"],
+    "close tab": ["close tab", "close this tab"],
+    "volume up": ["volume up", "louder"],
+    "volume down": ["volume down", "quieter"],
+    "mute": ["mute"],
+    "unmute": ["unmute"],
+    "pause music": ["pause", "pause music", "play music"],
+    "next track": ["next track", "next song"],
+    "previous track": ["previous track", "previous song"],
+    "take screenshot": ["take screenshot", "screenshot"],
+    "undo layout": ["undo layout"],
+    "swap windows": ["swap windows"],
+    "what time is it": ["what time is it"],
+    "stop": ["stop", "cancel"]
+  }
+}

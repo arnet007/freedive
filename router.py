@@ -15,13 +15,17 @@ from typing import Any
 
 import httpx
 
+from browser_tabs import handle_tab_query
+from context_memory import ContextMemory
 from env_utils import load_windows_env
+from hinglish import normalize_hinglish_command
 from learning import format_spoken_summary, load_learning_state, promote_suggested_skill, run_learning_cycle
 from llm_router import FailoverRouter
 from memory_store import MemoryStore
 from skills_mcp import MCPManager, SkillRegistry
 from system_control import handle_control_query
 from voice_id import forget_voice, has_voiceprint
+from window_control import handle_window_query
 
 _FAILOVER = FailoverRouter()
 
@@ -361,13 +365,14 @@ class SmartRouter:
         self.skills = skills
         self.mcp = mcp
         self.enabled = enabled
+        self.context = ContextMemory()
 
     def toggle(self) -> bool:
         self.enabled = not self.enabled
         return self.enabled
 
     def enrich_gui_prompt(self, text: str) -> str:
-        """Attach relevant memories and matching GUI skill instructions."""
+        """Attach relevant memories, recent dialogue context, and matching GUI skill instructions."""
         parts = [text.strip()]
         skill = self.skills.match(text)
         if skill and skill.mode == "gui" and skill.body:
@@ -375,12 +380,36 @@ class SmartRouter:
         mem_ctx = self.memory.format_prompt_context(text, limit=3)
         if mem_ctx:
             parts.append(mem_ctx)
+        recent_ctx = self.context.format_recent_context(limit=3)
+        if recent_ctx:
+            parts.append(recent_ctx)
         return " ".join(parts)
 
+    def _finish(self, user_text: str, source: str, reply: str) -> RouteResult:
+        if source != "sandbox_confirm":
+            self.context.record_exchange(user_text, reply, source=source)
+            if m := re.match(r"^Opened\s+(.+?)\.?$", reply):
+                self.context.record_app(m.group(1))
+        return RouteResult(handled=True, source=source, reply=reply)
+
     def try_handle(self, text: str) -> RouteResult:
-        clean = " ".join((text or "").strip().split())
-        if not clean:
+        raw_clean = " ".join((text or "").strip().split())
+        if not raw_clean:
             return RouteResult(handled=False)
+        clean = normalize_hinglish_command(raw_clean)
+
+        # 0. Short-term ContextMemory recall commands
+        low_c = clean.lower().rstrip("?.!")
+        if re.match(r"^(?:what\s+did\s+i\s+(?:just\s+)?ask|last\s+request|repeat\s+my\s+last\s+command)$", low_c):
+            turns = self.context.recent_turns(limit=1)
+            msg = f"You asked: {turns[-1]['q']}" if turns else "I don't have a recent request yet."
+            return RouteResult(handled=True, source="context", reply=msg)
+        if re.match(r"^(?:what\s+was\s+your\s+last\s+answer|last\s+answer|repeat\s+that)$", low_c):
+            ans = self.context.last_answer()
+            return RouteResult(handled=True, source="context", reply=ans or "I don't have a recent answer yet.")
+        if re.match(r"^(?:clear|reset|forget)\s+(?:the\s+)?(?:conversation|chat|context)(?:\s+history)?$", low_c):
+            self.context.clear()
+            return RouteResult(handled=True, source="context", reply="Cleared recent conversation context.")
 
         # 1. Explicit memory, Voice ID & provider status commands always work
         if re.match(r"^(?:learn|enroll|record)\s+my\s+voice\b", clean, re.I):
@@ -492,10 +521,20 @@ class SmartRouter:
         if skill and skill.mode == "tool" and skill.tool == "system_status":
             return RouteResult(handled=True, source="skill", reply=get_system_status())
 
-        # 3b. Instant Windows media & system control (volume, media keys, brightness, screenshot, lock, known apps)
+        # 3b. Instant browser tab control (new, reopen, switch, close current/last/index; bulk confirms)
+        if tab_res := handle_tab_query(clean):
+            t_src, t_reply = tab_res
+            return self._finish(raw_clean, t_src, t_reply)
+
+        # 3c. Instant Win32 window & layout control (snap, side-by-side, grid, swap, undo, min/max/restore/close)
+        if win_res := handle_window_query(clean, recent_apps=self.context.recent_apps(2)):
+            w_src, w_reply = win_res
+            return self._finish(raw_clean, w_src, w_reply)
+
+        # 3d. Instant Windows media & system control (volume, media keys, brightness, screenshot, lock, known apps)
         if ctrl := handle_control_query(clean):
             c_src, c_reply = ctrl
-            return RouteResult(handled=True, source=c_src, reply=c_reply)
+            return self._finish(raw_clean, c_src, c_reply)
 
         # 4. Instant local tools (no GUI, no LLM cost)
         if _RE_TIME.search(clean) and not _GUI_CUES.search(clean):
@@ -568,21 +607,28 @@ class SmartRouter:
         if local_wallpaper and self.mcp.tools:
             wants_mcp = True
         if (wants_mcp and not explicit_gui) or (not is_gui and wants_qa):
-            mem_ctx = self.memory.format_prompt_context(clean, limit=3)
+            mem_ctx = " ".join(
+                p
+                for p in (
+                    self.memory.format_prompt_context(clean, limit=3),
+                    self.context.format_recent_context(limit=3),
+                )
+                if p
+            )
             try:
                 if self.mcp.tools:
                     reply, src = _ask_openrouter_with_mcp(clean, self.mcp, mem_ctx)
                 else:
                     reply, used = _ask_openrouter_text(clean, mem_ctx)
                     src = f"text:{used.split('/')[-1]}"
-                return RouteResult(handled=True, source=src, reply=reply)
+                return self._finish(raw_clean, src, reply)
             except Exception:
                 pass
             model = _pick_ollama_model()
             if model:
                 try:
                     reply, used = _ask_ollama(clean, mem_ctx, model=model)
-                    return RouteResult(handled=True, source=f"ollama:{used}", reply=_clean_for_speech(reply))
+                    return self._finish(raw_clean, f"ollama:{used}", _clean_for_speech(reply))
                 except Exception as exc:
                     return RouteResult(handled=True, source="router", reply=f"Text reply timed out ({exc}).")
             return RouteResult(handled=True, source="router", reply="Could not reach text model right now.")

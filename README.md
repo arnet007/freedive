@@ -82,6 +82,13 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 * **Offline Legacy Whisper Wake Word (`"Hey Nandi"`)** ([`wake_word.py`](wake_word.py)): Optional Whisper-transcript wake matcher (English & Devanagari `"हे नंदी"`). Toggle via tray → **Assistant → Legacy Whisper Wake ("Hey Nandi")**.
 * **Animated AI Ghost Cursor** ([`ghost_cursor.py`](ghost_cursor.py)): Capture-excluded, click-through 32-bit layered pointer cursor that smoothly glides (cubic ease-out) to each click target before fading out. Toggle via tray → **Show AI Ghost Cursor**.
 
+### 11. Jiwa-Inspired Window, Tab, Hinglish, Context & Grammar Wake Upgrades (`window_control.py`, `browser_tabs.py`, `hinglish.py`, `context_memory.py`, `nandi_wake.*`)
+* **Instant window & layout control** ([`window_control.py`](window_control.py)): Pure-`ctypes` Win32 window snapping (`snap left/right`), **side-by-side** / **2×2 grid** tiling, **swap windows**, **undo layout**, multi-monitor targeting, DWM invisible-border compensation, and `min/max/restore/close`.
+* **Zero-vision browser tab control** ([`browser_tabs.py`](browser_tabs.py)): Instant `new tab`, `reopen tab`, `switch tab` (`next`/`prev`/`last`/`1..8`), and single-tab close (`current`/`last`/`index:N`). Bulk closes (`all`/`others`/`left`/`right`) always ask confirmation first.
+* **Hindi / Hinglish normalizer & transliterator** ([`hinglish.py`](hinglish.py)): Converts Devanagari and Hinglish phrases (`"Chrome aur Notepad side by side laga do"`, `"pichhla layout wapas lao"`, `"awaaz badhao"`, `"dusra tab band karo"`, `"स्क्रीनशॉट लो"`) into canonical commands for instant local routing.
+* **Short-term `ContextMemory` + PII/secret scrubber** ([`context_memory.py`](context_memory.py)): Tracks the last 16 exchanges and recently opened apps (30-min rolling window) while dropping/redacting passwords, API keys, OTPs, emails, and long card numbers. Attached to router and GUI prompts so *"set that image"* or *"both side by side"* resolves automatically.
+* **Custom `"Hey Nandi"` Windows Grammar Wake Word** ([`nandi_wake.py`](nandi_wake.py), [`nandi_wake.ps1`](nandi_wake.ps1), [`nandi_wake.json`](nandi_wake.json)): Uses Windows `System.Speech.Recognition` constrained `Choices` grammar locally (~0% CPU, zero Whisper hallucinations, works offline without training). Supports bare `"hey nandi"` and direct phrases like `"hey nandi open chrome"` or `"hey nandi volume up"`. Select in tray → **Assistant → Acoustic Wake Word (ONNX) → Hey Nandi (Windows Grammar)**.
+
 ---
 
 ## Launchers & Files
@@ -99,7 +106,12 @@ Custom Windows desktop companion (`freedive`, local tray workspace `%USERPROFILE
 | `router.py` | Smart hybrid router (direct tools + local Ollama) avoiding vision tokens for non-GUI requests |
 | `memory_store.py` | Persistent SQLite memories and `Always allow` approval rules |
 | `skills_mcp.py` | Markdown skills catalog (`%USERPROFILE%\.freefall\skills`) and stdio MCP client |
-| `mcp_builtin.py` | Built-in zero-key MCP server (21 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox, volume/media/brightness/screenshot/app-launch/lock) |
+| `mcp_builtin.py` | Built-in zero-key MCP server (23 tools: filesystem, web search, git/GitHub, system, wallpaper, PDF, KB, deep research, read-only sandbox, volume/media/brightness/screenshot/app-launch/lock, window & tab control) |
+| `window_control.py` | Pure-`ctypes` Win32 snapping, side-by-side/grid tiling, swap, undo layout, multi-monitor |
+| `browser_tabs.py` | Fast browser tab actions (`new`, `reopen`, `switch`, single close; confirm-gated bulk closes) |
+| `hinglish.py` | Devanagari→Latin transliterator and Hindi/Hinglish command normalizer |
+| `context_memory.py` | Short-term dialogue/app `ContextMemory` with PII/secret redaction |
+| `nandi_wake.py` | Custom `"Hey Nandi"` wake detector via Windows `System.Speech.Recognition` grammar (`nandi_wake.ps1` + `nandi_wake.json`) |
 | `system_control.py` | Instant Windows CoreAudio volume, media keys, WMI brightness, screenshot, lock, confirm-gated sleep & app launcher |
 | `acoustic_wake.py` | True acoustic `openWakeWord` ONNX wake detector (`Hey Jarvis`, `Alexa`, `Hey Mycroft`) |
 | `sandbox.py` | Approval-gated, secret-scrubbed Python & PowerShell sandbox (`code_interpreter`, `shell_exec`) |

@@ -27,6 +27,10 @@ WAKE_MODELS: dict[str, tuple[str, str]] = {
 
 
 def acoustic_wake_available(model_key: str = "hey_jarvis") -> bool:
+    if model_key == "nandi_grammar":
+        from nandi_wake import nandi_grammar_available
+
+        return nandi_grammar_available()
     info = WAKE_MODELS.get(model_key)
     if info is None:
         return False
@@ -34,6 +38,8 @@ def acoustic_wake_available(model_key: str = "hey_jarvis") -> bool:
 
 
 def wake_label(model_key: str) -> str:
+    if model_key == "nandi_grammar":
+        return "Hey Nandi (Grammar)"
     info = WAKE_MODELS.get(model_key)
     return info[1] if info else model_key
 

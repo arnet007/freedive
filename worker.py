@@ -219,29 +219,49 @@ class PersistentWorker:
             label = wake_label(ac_model)
             emit("state", "idle", f'Wake standby: "{label}"')
             try:
-                score = await asyncio.to_thread(
-                    wait_for_wake_word,
-                    ac_model,
-                    stop_event=stop_ev,
-                    threshold=float(prefs0.get("acoustic_wake_threshold", 0.50)),
-                )
+                if ac_model == "nandi_grammar":
+                    from nandi_wake import wait_for_nandi_grammar
+
+                    g_res = await asyncio.to_thread(wait_for_nandi_grammar, stop_event=stop_ev)
+                    if g_res is None:
+                        return None
+                    score, direct_cmd = g_res
+                    emit("detail", f'Acoustic wake "{label}" (score={score:.2f})')
+                    try:
+                        import winsound
+
+                        winsound.Beep(660, 50)
+                        winsound.Beep(880, 70)
+                    except Exception:
+                        pass
+                    if direct_cmd:
+                        emit("heard", direct_cmd)
+                        return direct_cmd
+                    acoustic_triggered = True
+                else:
+                    score = await asyncio.to_thread(
+                        wait_for_wake_word,
+                        ac_model,
+                        stop_event=stop_ev,
+                        threshold=float(prefs0.get("acoustic_wake_threshold", 0.50)),
+                    )
+                    if score is None:
+                        return None
+                    acoustic_triggered = True
+                    emit("detail", f'Acoustic wake "{label}" (score={score:.2f})')
+                    try:
+                        import winsound
+
+                        winsound.Beep(660, 50)
+                        winsound.Beep(880, 70)
+                    except Exception:
+                        pass
             except asyncio.CancelledError:
                 stop_ev.set()
                 raise
             finally:
                 if self._wake_stop_event is stop_ev:
                     self._wake_stop_event = None
-            if score is None:
-                return None
-            acoustic_triggered = True
-            emit("detail", f'Acoustic wake "{label}" (score={score:.2f})')
-            try:
-                import winsound
-
-                winsound.Beep(660, 50)
-                winsound.Beep(880, 70)
-            except Exception:
-                pass
 
         first: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         audio_ring: list[np.ndarray] = []
@@ -591,6 +611,9 @@ class PersistentWorker:
                 # Route voice commands through memory / direct tools / local Ollama first
                 self._router.enabled = bool(load_ui_prefs().get("smart_router", True))
                 route = await asyncio.to_thread(self._router.try_handle, task_text)
+                if route.handled and route.source == "sandbox_confirm":
+                    emit("sandbox_confirm", route.reply, route.source)
+                    return
                 if route.handled:
                     emit("say", route.reply)
                     emit("finished", f"[{route.source}] {route.reply}")
@@ -634,6 +657,7 @@ class PersistentWorker:
             if (rec := tasks.get(request.id)) and rec.status != "done":
                 tasks.done(request.id)
             summary = result.summary or result.error or result.status
+            self._router.context.record_exchange(task_text, summary, source=result.status)
             # Reliable Windows wallpaper post-hook: if the task asked to set a wallpaper
             # and a new image landed in Downloads during the run, apply it via Win32 SPI
             # so premature step_done right after saving never leaves the old wallpaper.

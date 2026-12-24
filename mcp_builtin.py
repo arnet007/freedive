@@ -377,6 +377,49 @@ def _tool_open_app(args: dict[str, Any]) -> str:
     return reply
 
 
+def _tool_window_control(args: dict[str, Any]) -> str:
+    from window_control import snap_window, swap_windows, tile_windows, undo_layout, window_action
+
+    act = str(args.get("action") or "").strip().lower()
+    target = str(args.get("target") or "active").strip()
+    targets = args.get("targets") or []
+    monitor = int(args["monitor"]) if args.get("monitor") else None
+    if act in ("snap_left", "left"):
+        return snap_window(target, "left", monitor=monitor)
+    if act in ("snap_right", "right"):
+        return snap_window(target, "right", monitor=monitor)
+    if act == "side_by_side":
+        return tile_windows([str(t) for t in targets], mode="side_by_side", monitor=monitor)
+    if act == "grid":
+        return tile_windows([str(t) for t in targets], mode="grid", monitor=monitor)
+    if act == "swap":
+        return swap_windows(monitor=monitor)
+    if act == "undo":
+        return undo_layout()
+    if act in ("minimize", "maximize", "restore", "close"):
+        return window_action(target, act)
+    return f"Unknown window action: {act}"
+
+
+def _tool_browser_tab_control(args: dict[str, Any]) -> str:
+    from browser_tabs import close_tab, new_tab, reopen_tab, switch_tab
+
+    act = str(args.get("action") or "").strip().lower()
+    target = str(args.get("target") or "current").strip().lower()
+    browser = str(args.get("browser") or "").strip().lower()
+    if act == "new":
+        return new_tab(browser)
+    if act == "reopen":
+        return reopen_tab(browser)
+    if act == "switch":
+        return switch_tab(target, browser)
+    if act == "close" and target in ("current", "last"):
+        return close_tab(target, browser)
+    if act == "close" and target.startswith("index:"):
+        return close_tab(target, browser)
+    return "Bulk tab closes (all/others/left/right) require user confirmation."
+
+
 def _tool_lock_pc(_args: dict[str, Any]) -> str:
     from system_control import lock_pc
 
@@ -625,6 +668,35 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["name"],
         },
         "fn": _tool_open_app,
+    },
+    {
+        "name": "window_control",
+        "description": "Snap, tile side-by-side/grid, swap, undo layout, minimize, maximize, restore, or close Windows app windows (supports monitor index).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "snap_left | snap_right | side_by_side | grid | swap | undo | minimize | maximize | restore | close"},
+                "target": {"type": "string", "description": "App name or 'active'."},
+                "targets": {"type": "array", "items": {"type": "string"}, "description": "List of apps for side_by_side or grid."},
+                "monitor": {"type": "integer", "description": "Optional 1-based monitor index."},
+            },
+            "required": ["action"],
+        },
+        "fn": _tool_window_control,
+    },
+    {
+        "name": "browser_tab_control",
+        "description": "Open new tab, reopen closed tab, switch tab (next/prev/last/index:N), or close a single browser tab (current/last/index:N).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "new | reopen | switch | close"},
+                "target": {"type": "string", "description": "current | last | next | prev | index:N"},
+                "browser": {"type": "string", "description": "Optional: chrome | edge | brave | firefox"},
+            },
+            "required": ["action"],
+        },
+        "fn": _tool_browser_tab_control,
     },
     {
         "name": "lock_pc",

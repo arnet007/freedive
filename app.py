@@ -76,6 +76,7 @@ class FreefallTrayApp:
         self._pending_confirm_text = ""
         self._pending_sandbox: dict | None = None
         self._route_gen = 0
+        self._last_user_text = ""
 
         self.memory = MemoryStore()
         self.skills = SkillRegistry()
@@ -194,6 +195,7 @@ class FreefallTrayApp:
         self._state = "thinking"
         self._detail = f"Routing: {text}"
         _log_app("send", text)
+        self._last_user_text = text
         self._refresh_ui()
 
         def _route_job() -> None:
@@ -333,6 +335,14 @@ class FreefallTrayApp:
         self._refresh_ui()
 
         def _job() -> None:
+            if kind == "tab_close":
+                from browser_tabs import close_tab
+
+                info = json.loads(code)
+                summary = close_tab(str(info.get("target") or "others"), str(info.get("browser") or ""))
+                _log_app("tab", summary)
+                self.runner_events.put(RunnerEvent("local_reply", summary, "tab"))
+                return
             from sandbox import run_python_sandbox, run_shell_sandbox
 
             res = run_python_sandbox(code) if kind == "python" else run_shell_sandbox(code)
@@ -699,6 +709,7 @@ class FreefallTrayApp:
                     self.ripple.show_for_command(ev.extra)
                     self.popup.add_history(f"→ {ev.extra}")
             elif ev.kind == "heard":
+                self._last_user_text = ev.text
                 self._detail = f'Heard: "{ev.text}"'
                 self.popup.add_history(f'Heard: "{ev.text}"')
                 _log_app("heard", ev.text)
@@ -806,6 +817,9 @@ class FreefallTrayApp:
                 self._detail = f"Done: {ev.text}"
                 _log_app("finished", ev.text)
                 self.popup.add_history(f"✓ {ev.text}")
+                # Mirror voice/GUI completions into text router's short-term context
+                if self._last_user_text:
+                    self.router.context.record_exchange(self._last_user_text, ev.text, source="worker")
             elif ev.kind == "error":
                 self._clear_confirm_ui()
                 self._state = "error"

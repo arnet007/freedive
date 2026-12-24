@@ -149,7 +149,7 @@ def load_ui_prefs(path: Path | None = None) -> dict[str, Any]:
                     prefs[key] = bool(raw[key])
             if raw.get("tts_engine") in ("auto", "kokoro", "sapi"):
                 prefs["tts_engine"] = str(raw["tts_engine"])
-            if raw.get("acoustic_wake_model") in ("off", "hey_jarvis", "alexa", "hey_mycroft"):
+            if raw.get("acoustic_wake_model") in ("off", "nandi_grammar", "hey_jarvis", "alexa", "hey_mycroft"):
                 prefs["acoustic_wake_model"] = str(raw["acoustic_wake_model"])
             for key in ("orb_x", "orb_y"):
                 if isinstance(raw.get(key), (int, float)):

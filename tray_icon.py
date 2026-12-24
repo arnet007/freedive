@@ -61,6 +61,7 @@ ID_ACOUSTIC_WAKE_OFF = 1038
 ID_ACOUSTIC_WAKE_JARVIS = 1039
 ID_ACOUSTIC_WAKE_ALEXA = 1040
 ID_ACOUSTIC_WAKE_MYCROFT = 1041
+ID_ACOUSTIC_WAKE_NANDI = 1042
 
 HOTKEY_TOGGLE_POPUP = 1
 HOTKEY_TOGGLE_MIC = 2
@@ -284,6 +285,7 @@ class Win32TrayIcon:
         ac_wake_menu = win32gui.CreatePopupMenu()
         for item_id, label, key in (
             (ID_ACOUSTIC_WAKE_OFF, "Off", "off"),
+            (ID_ACOUSTIC_WAKE_NANDI, 'Hey Nandi (Windows Grammar)', "nandi_grammar"),
             (ID_ACOUSTIC_WAKE_JARVIS, 'Hey Jarvis (openWakeWord ONNX)', "hey_jarvis"),
             (ID_ACOUSTIC_WAKE_ALEXA, 'Alexa (openWakeWord ONNX)', "alexa"),
             (ID_ACOUSTIC_WAKE_MYCROFT, 'Hey Mycroft (openWakeWord ONNX)', "hey_mycroft"),
@@ -392,6 +394,8 @@ class Win32TrayIcon:
             self.actions.put(("toggle_wake", ""))
         elif cmd == ID_ACOUSTIC_WAKE_OFF:
             self.actions.put(("set_acoustic_wake", "off"))
+        elif cmd == ID_ACOUSTIC_WAKE_NANDI:
+            self.actions.put(("set_acoustic_wake", "nandi_grammar"))
         elif cmd == ID_ACOUSTIC_WAKE_JARVIS:
             self.actions.put(("set_acoustic_wake", "hey_jarvis"))
         elif cmd == ID_ACOUSTIC_WAKE_ALEXA:
