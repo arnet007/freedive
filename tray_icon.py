@@ -74,6 +74,7 @@ HOTKEY_CONFIRM_ALWAYS = 8
 
 STATE_COLORS: dict[str, tuple[str, str]] = {
     "idle": ("#1E2430", "#8B95A5"),
+    "standby": ("#132B3D", "#38BDF8"),
     "listening": ("#0F3D3E", "#2EE6D6"),
     "thinking": ("#3B2D12", "#FBBF24"),
     "acting": ("#3B2D12", "#F59E0B"),

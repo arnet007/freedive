@@ -186,7 +186,11 @@ class FreefallTrayApp:
             listening=self.runner.continuous_voice,
             mode=self.runner.mode,
         )
-        self.orb.set_state(self._state)
+        orb_label = ""
+        if self._state == "standby":
+            ac_m = str(self._prefs.get("acoustic_wake_model", "off"))
+            orb_label = f"Wake: {wake_label(ac_m).replace(' (Grammar)', '')}" if ac_m != "off" else "Standby"
+        self.orb.set_state(self._state, label=orb_label)
         self.tray.update(self._state)
 
     def _on_send_text(self, text: str) -> None:
@@ -450,9 +454,9 @@ class FreefallTrayApp:
                 self._state = "idle"
         else:
             lbl = wake_label(model_key)
-            self._detail = f'Acoustic wake standby: "{lbl}" (ONNX)'
+            self._detail = f'Acoustic wake standby: "{lbl}"'
             _log_app("wake", self._detail)
-            self._state = "idle"
+            self._state = "standby"
             self.runner.start_voice_loop()
         self._refresh_ui()
 
@@ -687,7 +691,7 @@ class FreefallTrayApp:
                     if not self.runner.continuous_voice:
                         self.runner.start_voice_loop()
                         if ac_m != "off":
-                            self._state = "idle"
+                            self._state = "standby"
                             self._detail = f'Acoustic wake standby: "{wake_label(ac_m)}"'
                         else:
                             self._state = "listening"
@@ -702,7 +706,7 @@ class FreefallTrayApp:
                 self._state = ev.text
                 if ev.extra:
                     self._detail = ev.extra
-                    if (ev.text == "listening" and "Hey Nandi" in ev.extra) or (ev.text == "idle" and "Wake standby:" in ev.extra):
+                    if (ev.text == "listening" and "Hey Nandi" in ev.extra) or (ev.text == "standby" and "Wake standby:" in ev.extra):
                         self.runner._continuous_voice = True
                 if ev.text == "acting" and ev.extra:
                     self.ghost_cursor.show_for_command(ev.extra)
@@ -735,7 +739,7 @@ class FreefallTrayApp:
                 elif ev.text.startswith(("Wake ignored:", "Voice ID rejected:", "Voice ID ok")):
                     _log_app("filter", ev.text)
                     self.popup.add_history(ev.text)
-                elif ev.text.startswith(("Wake matched:", "Acoustic wake")):
+                elif ev.text.startswith(("Wake matched:", "Acoustic wake", "Wake mic", "Wake near-miss", "Wake unsure", "Wake callback")):
                     _log_app("wake", ev.text)
                     self.popup.add_history(ev.text)
             elif ev.kind == "voice_caption":

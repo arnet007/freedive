@@ -48,6 +48,16 @@ STATE_PROFILES: dict[str, dict[str, Any]] = {
         "glow": (192, 38, 211),
         "dot": (232, 121, 249),
     },
+    "standby": {
+        "label": "Standby",
+        "speed": 0.055,
+        "turb": 1.15,
+        "scale": 1.02,
+        "delay": 80,
+        "colors": ((56, 189, 248), (99, 102, 241), (45, 212, 191)),
+        "glow": (56, 189, 248),
+        "dot": (56, 189, 248),
+    },
     "listening": {
         "label": "Listening",
         "speed": 0.085,
@@ -380,7 +390,7 @@ class FloatingOrb:
 
         # 3. Sleek frosted dark status pill underneath orb (precisely centered)
         pill_draw = ImageDraw.Draw(out)
-        label = prof["label"]
+        label = getattr(self, "_label_override", "") or prof["label"]
         bbox = pill_draw.textbbox((0, 0), label, font=self._font)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
@@ -496,8 +506,9 @@ class FloatingOrb:
         if self.win.winfo_exists():
             self.win.withdraw()
 
-    def set_state(self, state: str) -> None:
+    def set_state(self, state: str, label: str = "") -> None:
         self._state = state if state in STATE_PROFILES else "idle"
+        self._label_override = (label or "")[:18]
         if self._visible and self._layered_ready:
             self._blit_layered(self.render_image())
 

@@ -12,7 +12,7 @@ import numpy as np
 
 RATE = 16_000
 FRAME_SAMPLES = 1280  # 80 ms per openWakeWord step
-DEFAULT_THRESHOLD = 0.50
+DEFAULT_THRESHOLD = 0.42
 
 WAKEWORD_DIR = Path.home() / ".freefall" / "models" / "wakeword"
 MEL_MODEL = WAKEWORD_DIR / "melspectrogram.onnx"
@@ -153,6 +153,7 @@ def wait_for_wake_word(
     stop_event: threading.Event,
     threshold: float = DEFAULT_THRESHOLD,
     on_detect: Callable[[float], None] | None = None,
+    on_debug: Callable[[str], None] | None = None,
     device: int | None = None,
 ) -> float | None:
     """Block listening on default mic using openWakeWord ONNX until wake word fires or stop_event is set.
@@ -164,6 +165,16 @@ def wait_for_wake_word(
     det = AcousticWakeDetector(model_key, threshold=threshold)
     hit_score: list[float] = []
     hit_ev = threading.Event()
+    last_dbg = [0.0]
+    err_logged = [False]
+
+    try:
+        dev_info = sd.query_devices(device=device, kind="input")
+        if on_debug is not None:
+            on_debug(f'Wake mic: {dev_info["name"]} (thr={threshold:.2f})')
+    except Exception as exc:
+        if on_debug is not None:
+            on_debug(f"Wake mic query failed: {exc}")
 
     def _callback(indata, frames, time_info, status):  # noqa: ARG001
         if stop_event.is_set() or hit_ev.is_set():
@@ -174,8 +185,15 @@ def wait_for_wake_word(
             if fired:
                 hit_score.append(score)
                 hit_ev.set()
-        except Exception:
-            pass
+            elif on_debug is not None and score >= 0.15:
+                now = time.monotonic()
+                if now - last_dbg[0] >= 2.0:
+                    last_dbg[0] = now
+                    on_debug(f"Wake near-miss {det.label}: score={score:.2f} (need {threshold:.2f})")
+        except Exception as exc:
+            if on_debug is not None and not err_logged[0]:
+                err_logged[0] = True
+                on_debug(f"Wake callback error: {type(exc).__name__}: {exc}")
 
     with sd.InputStream(
         samplerate=RATE,

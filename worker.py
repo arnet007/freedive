@@ -217,12 +217,16 @@ class PersistentWorker:
             stop_ev = threading.Event()
             self._wake_stop_event = stop_ev
             label = wake_label(ac_model)
-            emit("state", "idle", f'Wake standby: "{label}"')
+            emit("state", "standby", f'Wake standby: "{label}"')
             try:
                 if ac_model == "nandi_grammar":
                     from nandi_wake import wait_for_nandi_grammar
 
-                    g_res = await asyncio.to_thread(wait_for_nandi_grammar, stop_event=stop_ev)
+                    g_res = await asyncio.to_thread(
+                        wait_for_nandi_grammar,
+                        stop_event=stop_ev,
+                        on_unsure=lambda s: emit("detail", f"Wake unsure: {s}"),
+                    )
                     if g_res is None:
                         return None
                     score, direct_cmd = g_res
@@ -243,7 +247,8 @@ class PersistentWorker:
                         wait_for_wake_word,
                         ac_model,
                         stop_event=stop_ev,
-                        threshold=float(prefs0.get("acoustic_wake_threshold", 0.50)),
+                        threshold=float(prefs0.get("acoustic_wake_threshold", 0.42)),
+                        on_debug=lambda s: emit("detail", s),
                     )
                     if score is None:
                         return None
@@ -759,7 +764,7 @@ class PersistentWorker:
                 ac_after = str(p_after.get("acoustic_wake_model") or "off")
                 if ac_after != "off" and acoustic_wake_available(ac_after):
                     self.continuous = True
-                    emit("state", "idle", f'Wake standby: "{wake_label(ac_after)}"')
+                    emit("state", "standby", f'Wake standby: "{wake_label(ac_after)}"')
                 elif p_after.get("wake_word", False):
                     self.continuous = True
                     emit("state", "listening", 'Listening for "Hey Nandi"...')

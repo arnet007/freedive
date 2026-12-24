@@ -681,6 +681,7 @@ class FloatingPopup:
 
         dot_color = {
             "idle": MAGENTA,
+            "standby": "#38BDF8",
             "listening": ACCENT,
             "thinking": VIOLET,
             "acting": AMBER,
@@ -691,6 +692,7 @@ class FloatingPopup:
 
         title_map = {
             "idle": "Idle",
+            "standby": "Wake Standby",
             "listening": "Listening...",
             "thinking": "Thinking...",
             "acting": "Acting...",
